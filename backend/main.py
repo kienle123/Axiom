@@ -23,6 +23,7 @@ from .offline_pipeline import PIPELINE_VERSION
 from .zotero import register_zotero
 from .projects import register_projects
 from .citations import index_document, register_citations
+from .backups import register_backups
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -369,6 +370,7 @@ def create_app(data_dir: Path | None = None):
     register_citations(app,store)
     register_analysis(app,store)
     register_source_math(app,store)
+    register_backups(app,store)
     dist = ROOT / "frontend" / "dist"
     if dist.exists():
         app.mount("/", StaticFiles(directory=dist, html=True), name="frontend")

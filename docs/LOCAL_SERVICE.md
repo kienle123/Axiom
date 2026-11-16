@@ -88,6 +88,8 @@ Check macOS System Settings → General → Login Items & Extensions if macOS ha
 
 ## Data ownership and recovery
 
+For verified full research snapshots into a signed-in Google Drive for desktop account, use **Backups** in Axiom. See [Google Drive backups](BACKUPS.md) for included files, manual operation, upload-status limitations and restoration.
+
 The foreground runner takes an OS-level exclusive workspace lock before opening the app. A second runner targeting the same data on another port exits with a clear error. Locks are released by the OS on process exit; no stale PID deletion is necessary. Development code that calls `create_app` directly is not a service runner; use a separate explicit development data directory.
 
 On a restart, extraction runs left `running` are marked failed/interrupted under exclusive ownership. They are not automatically retried or charged again. Completed runs, accepted graph records and revision history are preserved. Future database schema versions are rejected instead of silently being reset.

@@ -52,6 +52,8 @@ Source snapshots are durable evidence, separate from the disposable analysis cac
 
 ## Export and backup
 
+Use **Backups** in the top bar to save a verified full snapshot to a signed-in Google Drive for desktop account. See [Google Drive backups](BACKUPS.md) for storage, upload status and restoration. Backups are manual and include PDFs and saved math sources.
+
 **Export graph** downloads versioned JSON containing all graph records, pending and rejected proposals, passages, extraction artifacts, and revision history. Field encodings are documented in `docs/ARCHITECTURE.md`. It includes paper text and should be treated as part of your private research corpus. It excludes PDF bytes and credentials.
 
 For a complete local backup, stop the service and copy the entire `~/Library/Application Support/Axiom/data/` directory. Restore that directory with the app stopped. The original checkout `data/` is a retained migration snapshot, not the active workspace. There is no JSON import UI yet. JSON exports are portable and inspectable; full application restore currently uses the directory backup. Do not copy a live SQLite file without its WAL or a proper SQLite backup.
