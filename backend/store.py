@@ -1,0 +1,149 @@
+import json
+import sqlite3
+import uuid
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+
+DATABASE_VERSION = 2
+LEGACY_TABLES = ("documents", "passages", "runs", "proposals", "nodes", "edges", "revisions")
+PROJECT_TABLES = ("projects", "project_documents", "overview_nodes", "overview_edges", "citations", "citation_indexes")
+ALL_TABLES = LEGACY_TABLES + PROJECT_TABLES
+
+def uid():
+    return str(uuid.uuid4())
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+def dump(value):
+    return json.dumps(value, ensure_ascii=False)
+
+DDL = """
+CREATE TABLE IF NOT EXISTS documents (
+ id TEXT PRIMARY KEY, sha256 TEXT UNIQUE NOT NULL, filename TEXT NOT NULL,
+ title TEXT NOT NULL, authors TEXT NOT NULL, pages INTEGER NOT NULL,
+ metadata TEXT NOT NULL, warnings TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS passages (
+ id TEXT PRIMARY KEY, document_id TEXT NOT NULL REFERENCES documents(id),
+ page INTEGER NOT NULL, bbox TEXT NOT NULL, text TEXT NOT NULL,
+ UNIQUE(document_id, page, id)
+);
+CREATE TABLE IF NOT EXISTS runs (
+ id TEXT PRIMARY KEY, document_id TEXT NOT NULL REFERENCES documents(id),
+ mode TEXT NOT NULL, status TEXT NOT NULL, config TEXT NOT NULL,
+ input TEXT NOT NULL, output TEXT, error TEXT, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS proposals (
+ id TEXT PRIMARY KEY, document_id TEXT NOT NULL REFERENCES documents(id),
+ run_id TEXT NOT NULL REFERENCES runs(id), kind TEXT NOT NULL CHECK(kind IN ('node','edge')),
+ payload TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('pending','accepted','rejected')),
+ version INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS nodes (
+ id TEXT PRIMARY KEY, document_id TEXT REFERENCES documents(id),
+ proposal_id TEXT UNIQUE REFERENCES proposals(id), payload TEXT NOT NULL,
+ version INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS edges (
+ id TEXT PRIMARY KEY, source TEXT NOT NULL REFERENCES nodes(id),
+ target TEXT NOT NULL REFERENCES nodes(id), type TEXT NOT NULL, rationale TEXT NOT NULL,
+ proposal_id TEXT UNIQUE REFERENCES proposals(id), created_at TEXT NOT NULL,
+ CHECK(source != target), UNIQUE(source,target,type)
+);
+CREATE TABLE IF NOT EXISTS revisions (
+ id TEXT PRIMARY KEY, entity_id TEXT NOT NULL, action TEXT NOT NULL,
+ version INTEGER NOT NULL, before TEXT, after TEXT NOT NULL,
+ note TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS passages_document ON passages(document_id);
+CREATE INDEX IF NOT EXISTS proposals_document ON proposals(document_id);
+CREATE INDEX IF NOT EXISTS revisions_entity ON revisions(entity_id);
+"""
+
+PROJECT_DDL = """
+CREATE TABLE IF NOT EXISTS projects (
+ id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+ version INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS project_documents (
+ project_id TEXT NOT NULL REFERENCES projects(id), document_id TEXT NOT NULL REFERENCES documents(id),
+ added_at TEXT NOT NULL, PRIMARY KEY(project_id,document_id)
+);
+CREATE TABLE IF NOT EXISTS overview_nodes (
+ id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id),
+ kind TEXT NOT NULL CHECK(kind IN ('paper','idea')), document_id TEXT REFERENCES documents(id),
+ title TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '', x REAL NOT NULL, y REAL NOT NULL,
+ version INTEGER NOT NULL DEFAULT 1, archived INTEGER NOT NULL DEFAULT 0,
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS overview_paper_once ON overview_nodes(project_id,document_id) WHERE kind='paper';
+CREATE TABLE IF NOT EXISTS overview_edges (
+ id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id),
+ source TEXT NOT NULL REFERENCES overview_nodes(id), target TEXT NOT NULL REFERENCES overview_nodes(id),
+ label TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '', version INTEGER NOT NULL DEFAULT 1,
+ archived INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ CHECK(source != target)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS overview_edge_once ON overview_edges(source,target,label) WHERE archived=0;
+CREATE TABLE IF NOT EXISTS citations (
+ id TEXT PRIMARY KEY, document_id TEXT NOT NULL REFERENCES documents(id), label TEXT NOT NULL,
+ raw_text TEXT NOT NULL, anchors TEXT NOT NULL, doi TEXT, arxiv TEXT, url TEXT,
+ linked_document_id TEXT REFERENCES documents(id), version INTEGER NOT NULL DEFAULT 1,
+ created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS citations_document ON citations(document_id,label);
+CREATE TABLE IF NOT EXISTS citation_indexes (
+ document_id TEXT PRIMARY KEY REFERENCES documents(id), parser_version TEXT NOT NULL, indexed_at TEXT NOT NULL
+);
+"""
+
+class Store:
+    def __init__(self, root: Path):
+        self.root = root
+        root.mkdir(parents=True, exist_ok=True)
+        (root / "documents").mkdir(exist_ok=True)
+        with self.connect() as db:
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if version not in (0, 1, DATABASE_VERSION):
+                raise RuntimeError(f"Workspace schema {version} is not supported by this Axiom version; no changes were made")
+            if version == 1:
+                backups = root / "backups"
+                backups.mkdir(exist_ok=True, mode=0o700)
+                backup = sqlite3.connect(backups / f"before-schema-2-{uid()}.sqlite")
+                try:
+                    db.backup(backup)
+                finally:
+                    backup.close()
+                for path in backups.glob("before-schema-2-*.sqlite"):
+                    path.chmod(0o600)
+            if version < DATABASE_VERSION:
+                db.execute("PRAGMA journal_mode=WAL")
+                db.executescript("BEGIN IMMEDIATE;\n" + DDL + PROJECT_DDL + f"\nPRAGMA user_version={DATABASE_VERSION};\nCOMMIT;")
+
+    def recover_interrupted_runs(self):
+        """Called only by the runner after taking the exclusive workspace lock."""
+        with self.connect() as db:
+            cursor = db.execute("UPDATE runs SET status='failed', error=? WHERE status='running'",
+                ("Extraction was interrupted when the application stopped. No automatic retry was made; review the run and start a new extraction if needed.",))
+            return cursor.rowcount
+
+    @contextmanager
+    def connect(self):
+        db = sqlite3.connect(self.root / "knowledge.sqlite", timeout=15)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        try:
+            yield db
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+def revision(db, entity, action, version, before, after, note=""):
+    db.execute("INSERT INTO revisions VALUES (?,?,?,?,?,?,?,?)",
+               (uid(), entity, action, version, dump(before) if before is not None else None,
+                dump(after), note, now()))

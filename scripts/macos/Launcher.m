@@ -1,0 +1,72 @@
+#import <AppKit/AppKit.h>
+
+@interface AxiomLauncher : NSObject <NSApplicationDelegate>
+@end
+
+@implementation AxiomLauncher
+- (void)showError:(NSString *)message {
+    [NSApp activateIgnoringOtherApps:YES];
+    NSAlert *alert = [[NSAlert alloc] init];
+    alert.messageText = @"Axiom could not open";
+    alert.informativeText = message;
+    [alert addButtonWithTitle:@"OK"];
+    [alert runModal];
+    [NSApp terminate:nil];
+}
+
+- (void)applicationDidFinishLaunching:(NSNotification *)notification {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSString *control = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/Axiom/axiomctl"];
+        if (![[NSFileManager defaultManager] isExecutableFileAtPath:control]) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self showError:@"The Axiom background service is not installed. Install it from the Axiom project, then open this application again."];
+            });
+            return;
+        }
+        NSTask *task = [[NSTask alloc] init];
+        task.executableURL = [NSURL fileURLWithPath:control];
+        task.arguments = @[@"start"];
+        NSPipe *pipe = [NSPipe pipe];
+        task.standardOutput = pipe;
+        task.standardError = pipe;
+        NSError *error = nil;
+        if (![task launchAndReturnError:&error]) {
+            NSString *message = error.localizedDescription;
+            dispatch_async(dispatch_get_main_queue(), ^{ [self showError:message]; });
+            return;
+        }
+        NSData *data = [pipe.fileHandleForReading readDataToEndOfFile];
+        [task waitUntilExit];
+        id decoded = task.terminationStatus == 0 ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+        NSDictionary *status = [decoded isKindOfClass:[NSDictionary class]] ? decoded : nil;
+        NSURL *url = [status[@"url"] isKindOfClass:[NSString class]] ? [NSURL URLWithString:status[@"url"]] : nil;
+        BOOL valid = [status[@"healthy"] boolValue] && [url.scheme isEqualToString:@"http"]
+            && [url.host isEqualToString:@"127.0.0.1"] && url.port.integerValue > 0
+            && url.port.integerValue <= 65535 && !url.user && !url.password;
+        if (!valid) {
+            NSString *detail = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @"No status response was returned.";
+            NSString *message = [NSString stringWithFormat:@"Check the service logs with:\n\n\"%@\" logs\n\n%@", control, detail];
+            dispatch_async(dispatch_get_main_queue(), ^{ [self showError:message]; });
+            return;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (![[NSWorkspace sharedWorkspace] openURL:url]) {
+                [self showError:[NSString stringWithFormat:@"Open your browser and visit %@", url.absoluteString]];
+            } else {
+                [NSApp terminate:nil];
+            }
+        });
+    });
+}
+@end
+
+int main(int argc, const char * argv[]) {
+    @autoreleasepool {
+        NSApplication *application = [NSApplication sharedApplication];
+        [application setActivationPolicy:NSApplicationActivationPolicyRegular];
+        AxiomLauncher *delegate = [[AxiomLauncher alloc] init];
+        application.delegate = delegate;
+        [application run];
+    }
+    return 0;
+}

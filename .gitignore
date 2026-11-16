@@ -1,0 +1,14 @@
+.venv/
+node_modules/
+frontend/dist/
+data/
+__pycache__/
+.pytest_cache/
+.env
+.env.*
+!.env.example
+*.tsbuildinfo
+tmp/
+output/
+.DS_Store
+examples/*.pdf

@@ -1,0 +1,119 @@
+{
+  "pdf_sha256": "e026833a1b824bbc3a975ba2a947a8a44ad3b0db956446bc8b28885d72d9c6ba",
+  "paper_pages": 66,
+  "scope": "Development cases selected after inspecting initial pipeline errors; not a held-out benchmark. Absence cases with wildcards check a family of wrongly proposed edges.",
+  "cases": [
+    {
+      "source": "Proof of lemma 3.4",
+      "relation": "requires",
+      "target": "Lemma 3.3",
+      "expected": "present",
+      "source_analysis": "p19: previous lemma is 3.3, not the proof goal 3.4."
+    },
+    {
+      "source": "Proof of lemma 3.4",
+      "relation": "requires",
+      "target": "Lemma 2.22",
+      "expected": "present",
+      "source_analysis": "p19: the proof explicitly utilizes Lemma 2.22."
+    },
+    {
+      "source": "Proof of lemma 3.6",
+      "relation": "requires",
+      "target": "Lemma 3.2",
+      "expected": "present",
+      "source_analysis": "p20: from the analysis of Lemma 3.2."
+    },
+    {
+      "source": "Proof of lemma 3.8",
+      "relation": "requires",
+      "target": "Lemma 3.7",
+      "expected": "present",
+      "source_analysis": "p21: explicit use of Lemma 3.7."
+    },
+    {
+      "source": "Proof of theorem 3.9",
+      "relation": "requires",
+      "target": "Lemma 3.8",
+      "expected": "present",
+      "source_analysis": "p21: explicit premise, jointly with Lemma 2.22."
+    },
+    {
+      "source": "Proof of theorem 3.9",
+      "relation": "requires",
+      "target": "Lemma 2.22",
+      "expected": "present",
+      "source_analysis": "p21: explicit premise, jointly with Lemma 3.8."
+    },
+    {
+      "source": "Proof of corollary 5.5",
+      "relation": "requires",
+      "target": "Theorem 5.4",
+      "expected": "present",
+      "source_analysis": "pp47-48: proof continuation explicitly uses Theorem 5.4."
+    },
+    {
+      "source": "Proof of corollary 5.7",
+      "relation": "requires",
+      "target": "Theorem 5.4",
+      "expected": "present",
+      "source_analysis": "p48: final sentence meets the conditions for its lower bound."
+    },
+    {
+      "source": "*",
+      "relation": "derived_from",
+      "target": "Definition 2.17",
+      "expected": "absent",
+      "source_analysis": "Descriptive definition use must not be promoted to a new derivational conclusion."
+    },
+    {
+      "source": "Theorem 4.11",
+      "relation": "derived_from",
+      "target": "*",
+      "expected": "absent",
+      "source_analysis": "An unrelated word from elsewhere in the sentence does not license definition dependencies."
+    },
+    {
+      "source": "Proof of lemma 4.14",
+      "relation": "requires",
+      "target": "Lemma 4.13",
+      "expected": "absent",
+      "source_analysis": "Along the same lines is proof analogy, insufficient to establish an input."
+    },
+    {
+      "source": "Proof of corollary 5.7",
+      "relation": "requires",
+      "target": "Theorem 4.17",
+      "expected": "absent",
+      "source_analysis": "Discussion after Theorem 4.17 is a contextual location reference."
+    },
+    {
+      "source": "Theorem 7.3",
+      "relation": "requires",
+      "target": "Theorem 7.2",
+      "expected": "absent",
+      "source_analysis": "The proof of Theorem 7.2 can then be seen introduces a goal, not a reverse premise."
+    },
+    {
+      "source": "Proof of lemma 3.8",
+      "relation": "requires",
+      "target": "Theorem 3.5",
+      "expected": "known_missing",
+      "source_analysis": "p21: Kotowski–Virág is invoked by name; local numbered restatement alias is not resolved."
+    },
+    {
+      "source": "Proof of theorem 7.2",
+      "relation": "requires",
+      "target": "Theorem 7.3",
+      "expected": "known_missing",
+      "source_analysis": "pp60-61: Furstenberg/localization input is supplied in preceding prose, outside the numbered proof reference rules."
+    },
+    {
+      "source": "Corollary 7.5",
+      "relation": "requires",
+      "target": "Conjecture 7.4",
+      "expected": "known_missing",
+      "source_analysis": "p61: the corollary assumes the Anderson transition; condition is retained but its named hypothesis link is missing."
+    }
+  ]
+}
