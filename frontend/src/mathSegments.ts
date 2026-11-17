@@ -43,6 +43,11 @@ export function formulaBody(text:string):string {
   return parts.length===1&&parts[0].kind==='math'?parts[0].latex:trimmed;
 }
 
+/** A display fallback only: never infer missing TeX or change the stored text. */
+export function needsSourceTypesetting(text:string):boolean {
+  return mathSegments(text).some(part=>part.kind==='text'&&/[=≤≥∑∫√∂∇∞±∈∉⊆⊗⟨⟩α-ωΑ-Ω𝐀-𝟿]/u.test(part.source));
+}
+
 /** Display math already creates a block; adjacent source newlines add no paragraph. */
 export function mathLayoutSegments(text:string):MathSegment[] {
   const parts=mathSegments(text);

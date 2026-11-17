@@ -13,7 +13,8 @@ export const CitationContext = createContext<CitationContextType>({citations:[],
 export function CitedText({text, raw=false}: {text:string; raw?:boolean}) {
   const context=useContext(CitationContext);
   const pieces=(raw?mathSegments(text):mathLayoutSegments(text)).flatMap<MathSegment>(part=>part.kind==='math'?[part]:part.source.split(/(\[\d+(?:\s*[-–,]\s*\d+)*\])/g).map(source=>({kind:'text' as const,source})));
-  return <>{pieces.map((part,i)=>{
+  // Keep prose, citations and equations in one text flow inside flex/grid cards.
+  return <span className={`cited-text${raw?' raw-source-text':''}`}>{pieces.map((part,i)=>{
     const piece=part.source;
     if(part.kind==='math')return raw?<span key={i}>{piece}</span>:<MathText key={i} text={piece}/>;
     if(/^\[\d+(?:\s*[-–,]\s*\d+)*\]$/.test(piece)) {
@@ -26,7 +27,7 @@ export function CitedText({text, raw=false}: {text:string; raw?:boolean}) {
       if(labels.length)return <button type="button" className="citation-marker nodrag nopan" key={i} onClick={e=>{e.stopPropagation();context.open(labels);}} aria-label={`View citation ${piece}`}>{piece}</button>;
     }
     return raw?<span key={i}>{piece}</span>:<MathText key={i} text={piece}/>;
-  })}</>;
+  })}</span>;
 }
 
 export function CitationViewer({paper,papers,citations,labels,onClose,onSource,onPaper,onChanged}: {

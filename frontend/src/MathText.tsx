@@ -21,6 +21,7 @@ export function MathText({text, className = ''}: {text: string; className?: stri
     for(const part of mathLayoutSegments(text)) {
       if(part.kind==='text'){fragment.append(document.createTextNode(part.source));continue;}
       const span=document.createElement('span');
+      span.className=`math-expression ${part.display?'math-display':'math-inline'}`;
       try{katex.render(part.latex,span,{...options,displayMode:part.display,macros:{}});}
       catch{span.textContent=part.source;invalid=true;}
       fragment.append(span);

@@ -5,7 +5,7 @@ import ts from 'typescript';
 import katex from 'katex';
 const source=await readFile(new URL('../frontend/src/mathSegments.ts',import.meta.url),'utf8');
 const compiled=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText;
-const {mathSegments,formulaBody,mathLayoutSegments,mathExcerpt}=await import('data:text/javascript;base64,'+Buffer.from(compiled).toString('base64'));
+const {mathSegments,formulaBody,mathLayoutSegments,mathExcerpt,needsSourceTypesetting}=await import('data:text/javascript;base64,'+Buffer.from(compiled).toString('base64'));
 const render=latex=>katex.renderToString(latex,{displayMode:true,throwOnError:true,trust:false,maxExpand:1000,maxSize:20});
 
 test('all explicit delimiters preserve source and correct display mode',()=>{
@@ -68,4 +68,30 @@ test('card excerpts keep small equations whole and skip oversized equations',()=
  assert.equal(mathExcerpt(huge,100),'Open the claim to view this equation.');
  assert.equal(mathExcerpt('Proof. '+huge,100),'Proof.…');
  assert.equal(mathExcerpt('$x=1$',100),'$x=1$');
+});
+
+test('PDF fallback identifies unformatted notation without rewriting it',()=>{
+ for(const text of ['Theorem. Let θ ≥ 0 and r ∈ R.', 'The value satisfies x = 1.', '𝑉 is positive.']) {
+  assert.equal(needsSourceTypesetting(text),true);
+  assert.equal(mathSegments(text).map(p=>p.source).join(''),text);
+ }
+ assert.equal(needsSourceTypesetting('A purely verbal claim about a bounded sequence.'),false);
+ assert.equal(needsSourceTypesetting(String.raw`The bound $x\geq 1$ follows from \(r=0\).`),false);
+ assert.equal(needsSourceTypesetting(String.raw`The bound $x=1$ holds for θ ≥ 0.`),true);
+});
+
+const geometrySource=await readFile(new URL('../frontend/src/sourceGeometry.ts',import.meta.url),'utf8');
+const geometryCompiled=ts.transpileModule(geometrySource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText;
+const {sourceCrop}=await import('data:text/javascript;base64,'+Buffer.from(geometryCompiled).toString('base64'));
+
+test('PDF excerpt geometry preserves source coordinates and clips padding at page edges',()=>{
+ assert.deepEqual(sourceCrop([20,30,200,100],[600,800]),{x:16,y:24,width:188,height:86});
+ assert.deepEqual(sourceCrop([0,0,600,800],[600,800]),{x:0,y:0,width:600,height:800});
+ assert.deepEqual(sourceCrop([-5,-5,30,40],[600,800]),{x:0,y:0,width:34,height:50});
+});
+
+test('invalid PDF excerpt rectangles abstain instead of stretching unrelated source',()=>{
+ for(const box of [[20,30,10,100],[0,0,0,10],[600,0,620,10],[0,800,10,820],[NaN,0,10,10],[0,0,Infinity,10]])assert.equal(sourceCrop(box,[600,800]),null);
+ assert.equal(sourceCrop([0,0,10,10],[0,800]),null);
+ assert.equal(sourceCrop([0,0,10],[600,800]),null);
 });
