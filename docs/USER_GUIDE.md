@@ -17,10 +17,22 @@ Click a numbered marker such as **[10]**, or open **References**, to inspect par
 3. Select a node to inspect its source, scope, and three independent assessments.
 4. Choose **View in source** to inspect the actual PDF page with the source block highlighted. Click other PDF blocks to find linked assertions.
 5. Use **Edit → Save changes** for pending or reviewed claims. Saving a pending claim keeps it awaiting review; acceptance is a separate action. Revision notes are optional, and every save records versioned history. Original source statements and anchors are immutable.
-6. Drag between handles of two accepted nodes to create a directed typed relationship and rationale. **New assertion** adds human-authored knowledge or a hypothesis without fabricated provenance.
+6. Drag between node handles or use **Add link** to create a directed relationship and rationale. Links involving pending nodes remain pending until both endpoints and the link are reviewed. **New assertion** adds human-authored knowledge or a hypothesis without fabricated provenance.
 7. Use the review inbox for node and relationship proposals. Relationship endpoints must be accepted first.
 
 Claim text supports inline math with `$...$` or `\(...\)` and display math with `$$...$$` or `\[...\]`. Graph cards, claim details, the review inbox and linked claims share KaTeX rendering; claim editors include a live preview. The separate LaTeX field accepts an equation body or an equation surrounded by matching delimiters. Multiline equation, align, gathered and matrix environments are supported. Invalid expressions remain readable as their original notation. Rendering does not reconstruct damaged PDF mathematics or change source statements. For source-backed claims, **Read original typesetting** shows an expandable PDF excerpt with the original glyphs and opens automatically when the statement has unformatted mathematical symbols. Source-evidence boxes also show the original PDF block by default; expand **Extracted quotation** or **Extracted text** to inspect the preserved text. Its controls move between anchors, enlarge an excerpt or open the source page. Wide equations and excerpts scroll within their panels. A new claim selection starts at the top of the details panel.
+
+## Edit and collapse a paper graph
+
+Use **Add node** to create a statement in the open paper. Select a node and choose **Edit** to change its canonical statement, type, name or card summary. Source quotations and anchors stay immutable. Editing a pending candidate keeps it pending.
+
+Expanded cards show the node name and a short summary. Use the card's chevron for name-only view, or **Collapse all / Expand all** for the paper. Names, summaries and collapse state survive reload and travel with full backups/JSON exports. If you leave a name or summary blank, Axiom uses a source heading or bounded source excerpt; it does not generate a new interpretation. Generic proofs use a unique explicitly linked proof goal for their default name. Graph drag positions remain session-local.
+
+Click a link on the graph, or **Edit link** under Scientific connections, to change its endpoints, type or rationale. Endpoints must belong to the same paper; use project maps for cross-paper connections. A reviewed link requires reviewed endpoints. Correcting a link's endpoints/direction/type preserves the original evidence in history and clears it from the corrected link rather than presenting that evidence as support for your change.
+
+Use the node's trash control or the link editor's **Delete** action to remove it from the active graph. **Deleted items → Restore** brings it back. Deleting a node hides its incident links; restoring it reveals those links except ones you deleted separately. Restore connected nodes before restoring a separately deleted link. Node/link types are rechecked at restoration, so conflicting edits to another node can require correction first. Original PDFs, extraction outputs, review states and prior history remain stored. Imported source records and automatic provenance links are protected.
+
+Deletion applies to that stored item. A later extraction is a separate review batch and can propose the same content again; nothing is silently merged or permanently purged.
 
 ## Zotero desktop integration
 
@@ -36,7 +48,7 @@ Implementation references: [Zotero local API](https://www.zotero.org/support/dev
 
 ## Scientific dependencies and paper structure
 
-Under **Extract knowledge**, choose automatic structure detection, proof-based theory, derivation-based theory, experimental, or mixed. New extractions can propose theorem/lemma/proposition/corollary and proof nodes; models/assumptions/derivation steps; or performed experiments and reported experimental claims. The extraction contract is v1.2; the database remains schema v2 and existing research is preserved.
+Under **Extract knowledge**, choose automatic structure detection, proof-based theory, derivation-based theory, experimental, or mixed. New extractions can propose theorem/lemma/proposition/corollary and proof nodes; models/assumptions/derivation steps; or performed experiments and reported experimental claims. The extraction contract is v1.2; the database uses schema v3 and existing research is preserved.
 
 Edges record explicit direction: `theorem proved_by proof`, `proof requires lemma`, `conclusion derived_from derivation`, `derivation requires assumption`, `experimental_claim tested_by experiment`, and `experiment supports experimental_claim`. Joint premises remain linked to a common reasoning step; no single premise is asserted to imply the conclusion. Every extracted relationship includes copied source evidence. Select a connected node in **Scientific connections** to follow the chain, inspect its rationale, jump to its source passage, or review the connection after both endpoint nodes are reviewed.
 

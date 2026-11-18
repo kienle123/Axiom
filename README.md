@@ -9,7 +9,7 @@ Axiom runs locally on your computer. Offline extraction needs no API key; option
 - Import PDFs or papers from Zotero Desktop.
 - Organize papers into projects without duplicating their PDFs.
 - Explore scientific dependencies and jump back to the source passage.
-- Review and edit claims with mathematical rendering and revision history.
+- Add, edit, delete and restore graph nodes and links; collapse cards to names.
 - Build project maps connecting papers and your own ideas.
 
 ## Get started on macOS

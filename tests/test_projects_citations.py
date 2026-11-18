@@ -162,29 +162,29 @@ def test_schema_upgrade_is_backed_up_and_preserves_scientific_records(tmp_path):
         for table in reversed(PROJECT_TABLES): db.execute(f"DROP TABLE {table}")
         db.execute("PRAGMA user_version=1")
     reopened=TestClient(create_app(root))
-    assert reopened.get("/api/health").json()["database_schema_version"]==2
-    backups=list((root / "backups").glob("before-schema-2-*.sqlite"))
+    assert reopened.get("/api/health").json()["database_schema_version"]==3
+    backups=list((root / "backups").glob("before-schema-3-*.sqlite"))
     assert len(backups)==1
     with sqlite3.connect(backups[0]) as db: assert db.execute("PRAGMA user_version").fetchone()[0]==1
     with sqlite3.connect(root / "knowledge.sqlite") as db:
         assert {t:db.execute(f"SELECT * FROM {t} ORDER BY rowid").fetchall() for t in LEGACY_TABLES}==before
     TestClient(create_app(root))
-    assert len(list((root / "backups").glob("before-schema-2-*.sqlite")))==1
+    assert len(list((root / "backups").glob("before-schema-3-*.sqlite")))==1
 
 def test_database_snapshot_can_restore_previous_schema(tmp_path):
     root=tmp_path / "data";Store(root)
     file=root / "knowledge.sqlite";snapshot=tmp_path / "rollback.sqlite"
     backup_database(file,snapshot)
     with sqlite3.connect(file) as db:
-        db.execute("CREATE TABLE upgrade_probe (id TEXT)");db.execute("PRAGMA user_version=3")
+        db.execute("CREATE TABLE upgrade_probe (id TEXT)");db.execute("PRAGMA user_version=4")
     restore_database(snapshot,file)
     with sqlite3.connect(file) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0]==2
+        assert db.execute("PRAGMA user_version").fetchone()[0]==3
         assert not db.execute("SELECT name FROM sqlite_master WHERE name='upgrade_probe'").fetchone()
 
 def test_project_and_citation_records_are_portable_in_export(client):
     d=paper(client);p=project(client);add(client,p,d)
     result=client.get("/api/export").json()
-    assert result["schema_version"]=="2.0" and set(result['tables'])==set(ALL_TABLES)
+    assert result["schema_version"]=="3.0" and set(result['tables'])==set(ALL_TABLES)
     assert result['tables']['projects'][0]['id']==p['id']
     assert len(result['tables']['citations'])>=25

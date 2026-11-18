@@ -133,10 +133,17 @@ class Review(StrictModel):
     knowledge: Knowledge | None = None
     note: str = Field(default="", max_length=12000)
 
+class NodePresentation(StrictModel):
+    expected_graph_version: int = Field(default=0, ge=0)
+    name: str | None = Field(default=None, max_length=160)
+    summary: str | None = Field(default=None, max_length=1200)
+    collapsed: bool | None = None
+
 class Edit(StrictModel):
     expected_version: int = Field(ge=1)
     knowledge: Knowledge
     note: str = Field(default="", max_length=12000)
+    presentation: NodePresentation | None = None
 
 class ExtractionRequest(StrictModel):
     paper_kind: Literal["auto", "proof", "derivation", "experimental", "mixed"] = "auto"
@@ -152,3 +159,4 @@ class EdgeInput(StrictModel):
 class ManualNode(StrictModel):
     document_id: str | None = None
     knowledge: Knowledge
+    presentation: NodePresentation | None = None

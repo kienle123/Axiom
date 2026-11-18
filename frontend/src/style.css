@@ -64,6 +64,17 @@
 .review-connections-title{font-size:1rem;font-weight:500;color:#5b754b;margin:28px 0 15px}
 
 /* Shared text flow: citation/math fragments must never become flex columns. */
+.graph-edit-tools{display:flex;gap:14px;align-items:center;flex-wrap:wrap;padding:10px 16px;border-bottom:1px solid var(--border);background:#fcfdf9}
+.graph-edit-tools>span{flex:1}.graph-edit-tools .button{font-size:.8125rem;padding:7px 10px}.graph-edit-tools .text-button{font-size:.8125rem}
+.node-name{min-width:0;font-size:1rem;font-weight:600;line-height:1.6;color:#4c6943;padding:0 14px 8px;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.knowledge-card .node-statement{font-size:1rem;font-weight:400;line-height:1.7;padding-top:0;-webkit-line-clamp:4}
+.knowledge-card.is-collapsed .node-name{padding-bottom:14px;-webkit-line-clamp:3}.knowledge-card.is-collapsed{min-height:0;height:auto}
+.node-collapse{margin-left:auto;padding:3px}.node-ref{margin-left:auto}.node-collapse:focus-visible{outline-offset:0}
+.button.danger{color:#a25c4b;border-color:#e2cbc3}.button.danger:hover{background:#fbf1ed;border-color:#c78e7b}
+.node-delete-button{flex:0 0 auto!important;min-width:34px}.graph-editor-footer{flex-wrap:wrap}.graph-editor-footer>.danger{margin-right:auto}
+.graph-delete-confirm{padding:12px;border:1px solid #e8d5ca;background:#fcf6f2;border-radius:6px;font-size:.875rem;line-height:1.8}.graph-delete-confirm>.button{margin-right:8px}
+.deleted-graph-list{max-height:50vh;overflow:auto;scrollbar-width:thin}.deleted-graph-list article{display:flex;gap:15px;align-items:flex-start;padding:15px 0;border-bottom:1px solid var(--border)}.deleted-graph-list article>div{min-width:0;flex:1}.deleted-graph-list strong{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;font-weight:500;font-size:.9375rem;line-height:1.7;margin:7px 0}.deleted-graph-list small{color:#8a9980;font-size:.75rem}
+@media(max-width:760px){.graph-edit-tools{gap:12px;padding:10px}.graph-edit-tools>span{display:none}.graph-edit-tools .button,.graph-edit-tools .text-button{font-size:.75rem}}
 .cited-text{display:block;min-width:0;max-width:100%;overflow-wrap:anywhere;word-break:normal;letter-spacing:normal}
 .linked-claim{align-items:flex-start;min-width:0;max-width:100%;font-size:.9375rem}
 .linked-claim>.cited-text{flex:1 1 0;min-width:0}

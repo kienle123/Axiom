@@ -24,6 +24,8 @@ from .zotero import register_zotero
 from .projects import register_projects
 from .citations import index_document, register_citations
 from .backups import register_backups
+from .graph_editing import (active, archived, node_record, node_presentation, edge_record,
+                           save_presentation, add_connection, register_graph_editing)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -75,8 +77,8 @@ def create_app(data_dir: Path | None = None):
         doc["metadata"] = {k: v for k, v in metadata.items() if k != "raw_blocks"}
         doc["warnings"] = json.loads(doc["warnings"])
         doc["project_ids"] = [r[0] for r in db.execute("SELECT project_id FROM project_documents WHERE document_id=?",(doc["id"],))]
-        doc["candidates"] = db.execute("SELECT count(*) FROM proposals WHERE document_id=? AND kind='node' AND status='pending'", (doc["id"],)).fetchone()[0]
-        doc["reviewed"] = db.execute("SELECT count(*) FROM nodes WHERE document_id=? AND proposal_id IS NOT NULL", (doc["id"],)).fetchone()[0]
+        doc["candidates"] = db.execute("SELECT count(*) FROM proposals p LEFT JOIN graph_customizations g ON g.entity_id=p.id WHERE p.document_id=? AND p.kind='node' AND p.status='pending' AND COALESCE(g.archived,0)=0", (doc["id"],)).fetchone()[0]
+        doc["reviewed"] = db.execute("SELECT count(*) FROM nodes n LEFT JOIN graph_customizations g ON g.entity_id=n.id WHERE n.document_id=? AND n.proposal_id IS NOT NULL AND COALESCE(g.archived,0)=0", (doc["id"],)).fetchone()[0]
         return doc
 
     def ingest(content, filename, bibliography=None):
@@ -234,17 +236,16 @@ def create_app(data_dir: Path | None = None):
                 nodes.append({**dict(row), **json.loads(row["payload"]), "payload": None, "candidate": True, "review_status": "pending"})
             if document_id:
                 nodes = [n for n in nodes if n["document_id"] == document_id]
+            nodes = [node_presentation(db,n) for n in nodes if not archived(db,n["id"])]
             if q:
                 nodes = [n for n in nodes if q.casefold() in dump(n).casefold()]
             ids = {n["id"] for n in nodes}
-            edges = [dict(e) for e in db.execute("SELECT * FROM edges") if e["source"] in ids and e["target"] in ids]
-            for edge in edges:
-                proposal=db.execute("SELECT payload FROM proposals WHERE id=?",(edge["proposal_id"],)).fetchone() if edge["proposal_id"] else None
-                edge["anchors"]=json.loads(proposal["payload"]).get("anchors",[]) if proposal else []
+            edges = [edge_record(db,e["id"]) for e in db.execute("SELECT * FROM edges")
+                     if e["source"] in ids and e["target"] in ids and not archived(db,e["id"])]
             for row in db.execute("SELECT * FROM proposals WHERE kind='edge' AND status='pending'"):
                 data = json.loads(row["payload"])
-                if data["source"] in ids and data["target"] in ids:
-                    edges.append({**dict(row), **data, "payload": None, "candidate": True})
+                if data["source"] in ids and data["target"] in ids and not archived(db,row["id"]):
+                    edges.append(edge_record(db,row["id"]))
             for node in nodes:
                 if node["candidate"] and node["document_id"] in ids:
                     edges.append({"id": f"provenance-{node['id']}", "source": node["id"], "target": node["document_id"], "type": "reported_in", "candidate": True, "structural": True})
@@ -255,9 +256,13 @@ def create_app(data_dir: Path | None = None):
         with store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = require(db, "proposals", proposal_id)
+            active(db,proposal_id)
             if row["status"] != "pending" or row["version"] != body.expected_version:
                 raise HTTPException(409, "This proposal has changed. Refresh before reviewing.")
             before = json.loads(row["payload"])
+            if row["kind"] == "edge":
+                active(db,before["source"])
+                active(db,before["target"])
             after = before
             if body.action == "accept":
                 if row["kind"] == "node":
@@ -294,6 +299,7 @@ def create_app(data_dir: Path | None = None):
                 row=db.execute("SELECT * FROM proposals WHERE id=? AND kind='node' AND status='pending'",(node_id,)).fetchone()
                 pending=True
             if row is None: raise HTTPException(404,"This claim is no longer available; refresh the graph")
+            active(db,node_id)
             if row["version"] != body.expected_version:
                 raise HTTPException(409, "This node has changed. Refresh before saving.")
             before = json.loads(row["payload"])
@@ -304,10 +310,15 @@ def create_app(data_dir: Path | None = None):
             if before["original_statement"] != after["original_statement"] or before["anchors"] != after["anchors"]:
                 raise HTTPException(422, "Source statement and extraction anchors are immutable")
             check_anchors(db, body.knowledge, row["document_id"])
-            if not pending and before["type"]!=after["type"]:
-                for edge in db.execute("SELECT * FROM edges WHERE source=? OR target=?",(node_id,node_id)):
+            if before["type"]!=after["type"]:
+                connected = [dict(e) for e in db.execute("SELECT * FROM edges WHERE source=? OR target=?",(node_id,node_id))]
+                for row_edge in db.execute("SELECT id,payload FROM proposals WHERE kind='edge' AND status='pending'"):
+                    data_edge=json.loads(row_edge['payload'])
+                    if node_id in (data_edge['source'],data_edge['target']):connected.append({'id':row_edge['id'],**data_edge})
+                for edge in connected:
+                    if archived(db,edge['id']) or archived(db,edge['source']) or archived(db,edge['target']):continue
                     other_id=edge["target"] if edge["source"]==node_id else edge["source"]
-                    other=json.loads(require(db,"nodes",other_id)["payload"])["type"]
+                    other=node_record(db,other_id)["type"]
                     a,b=(after["type"],other) if edge["source"]==node_id else (other,after["type"])
                     try: validate_relationship_roles(a,b,edge["type"])
                     except ValueError as exc: raise HTTPException(422,f"This type conflicts with an existing {edge['type']} connection: {exc}") from exc
@@ -315,21 +326,15 @@ def create_app(data_dir: Path | None = None):
             table="proposals" if pending else "nodes"
             db.execute(f"UPDATE {table} SET payload=?,version=? WHERE id=?", (dump(after), version, node_id))
             revision(db, node_id, "edit_proposal" if pending else "edit", version, before, after, body.note.strip() or "Saved canonical knowledge edits")
+            if body.presentation:
+                save_presentation(db,{**dict(row),**after},body.presentation)
         return {"id": node_id, "version": version,"candidate":pending}
 
     @app.post("/api/edges", status_code=201)
     def add_edge(body: EdgeInput):
-        if body.source == body.target:
-            raise HTTPException(422, "Choose two different nodes")
         with store.connect() as db:
-            check_edge(db, body.source, body.target, body.type.value)
-            entity = uid()
-            try:
-                db.execute("INSERT INTO edges VALUES (?,?,?,?,?,?,?)", (entity, body.source, body.target, body.type.value, body.rationale, None, now()))
-            except sqlite3.IntegrityError as exc:
-                raise HTTPException(409, "This relationship already exists") from exc
-            revision(db, entity, "create_edge", 1, None, body.model_dump(mode="json"), "Human-created relationship")
-        return {"id": entity}
+            db.execute("BEGIN IMMEDIATE")
+            return add_connection(db,body)
 
     @app.post("/api/nodes", status_code=201)
     def add_node(body: ManualNode):
@@ -343,12 +348,14 @@ def create_app(data_dir: Path | None = None):
             payload = body.knowledge.model_dump(mode="json")
             db.execute("INSERT INTO nodes VALUES (?,?,?,?,?,?)", (entity, body.document_id, None, dump(payload), 1, now()))
             revision(db, entity, "create", 1, None, payload, "Human-created knowledge")
+            if body.presentation:
+                save_presentation(db,{"id":entity,"document_id":body.document_id,**payload},body.presentation)
         return {"id": entity}
 
     @app.get("/api/history/{entity_id}")
     def history(entity_id: str):
         with store.connect() as db:
-            return [{**dict(r), "before": json.loads(r["before"]) if r["before"] else None, "after": json.loads(r["after"])} for r in db.execute("SELECT * FROM revisions WHERE entity_id=? ORDER BY version,created_at", (entity_id,))]
+            return [{**dict(r), "before": json.loads(r["before"]) if r["before"] else None, "after": json.loads(r["after"])} for r in db.execute("SELECT * FROM revisions WHERE entity_id=? ORDER BY created_at,rowid", (entity_id,))]
 
     @app.get("/api/documents/{document_id}/runs")
     def runs(document_id: str):
@@ -358,7 +365,7 @@ def create_app(data_dir: Path | None = None):
     @app.get("/api/export")
     def export():
         with store.connect() as db:
-            result = {"format": "axiom-knowledge-graph", "schema_version": "2.0", "exported_at": now(),
+            result = {"format": "axiom-knowledge-graph", "schema_version": "3.0", "exported_at": now(),
                       "tables": {table: [dict(r) for r in db.execute(f"SELECT * FROM {table}")] for table in ALL_TABLES},
                       "documents_included": False,
                       "source_math_files_included":False,
@@ -371,6 +378,7 @@ def create_app(data_dir: Path | None = None):
     register_analysis(app,store)
     register_source_math(app,store)
     register_backups(app,store)
+    register_graph_editing(app,store)
     dist = ROOT / "frontend" / "dist"
     if dist.exists():
         app.mount("/", StaticFiles(directory=dist, html=True), name="frontend")

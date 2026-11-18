@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite --config frontend/vite.config.ts --host 127.0.0.1",
     "build": "tsc -p frontend/tsconfig.json && vite build --config frontend/vite.config.ts",
-    "test": ".venv/bin/python -m pytest -q && node --test tests/math-rendering.test.mjs",
+    "test": ".venv/bin/python -m pytest -q && node --test tests/*.test.mjs",
+    "test:frontend": "node --test tests/*.test.mjs",
     "test:math": "node --test tests/math-rendering.test.mjs"
   },
   "dependencies": {

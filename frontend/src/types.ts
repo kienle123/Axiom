@@ -12,8 +12,10 @@ export interface Knowledge {
 export interface GraphNode extends Knowledge {
   id: string; document_id: string | null; version: number; candidate: boolean;
   review_status: 'pending' | 'accepted'; created_at: string;
+  name?:string; summary?:string; collapsed?:boolean; graph_version?:number;
 }
-export interface GraphEdge {id: string; source: string; target: string; type: string; rationale: string; candidate?: boolean; structural?: boolean; version?: number; anchors?: {passage_id:string;quote:string}[]}
+export interface GraphEdge {id: string; source: string; target: string; type: string; rationale: string; candidate?: boolean; structural?: boolean; version?: number; graph_version?:number; document_id?:string|null; human_authored?:boolean; anchors?: {passage_id:string;quote:string}[]}
+export interface NodePresentation {name?:string;summary?:string;collapsed?:boolean;expected_graph_version:number}
 export interface Paper {
   id: string; title: string; authors: string; pages: number; filename: string;
   candidates: number; reviewed: number; warnings: string[];

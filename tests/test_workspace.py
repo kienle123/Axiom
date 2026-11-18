@@ -131,7 +131,7 @@ def test_persistence_survives_reopen_and_export_has_no_api_keys(client):
     assert len(reopened.get("/api/graph").json()["nodes"]) == len(nodes)+1
     exported=reopened.get("/api/export")
     assert exported.status_code == 200
-    assert exported.json()["schema_version"] == "2.0"
+    assert exported.json()["schema_version"] == "3.0"
     assert not exported.json()["documents_included"]
     assert len(exported.json()["tables"]["runs"]) == 1
     run=exported.json()["tables"]["runs"][0]
@@ -228,11 +228,12 @@ def test_strict_schema_requires_all_fields_without_permitting_extras():
 
 def test_graph_relationship_integrity(client):
     _,nodes=extracted(client)
-    body={"source":nodes[0]["id"],"target":nodes[1]["id"],"type":"supports","rationale":"A human interpretation to be evaluated."}
-    assert client.post("/api/edges",json=body).status_code == 404
+    body={"source":nodes[0]["id"],"target":nodes[1]["id"],"type":"requires","rationale":"A human interpretation to be evaluated."}
+    pending = client.post("/api/edges",json=body)
+    assert pending.status_code == 201 and pending.json()['candidate']
     assert accept(client,nodes[0]).status_code == 200
     assert accept(client,nodes[1]).status_code == 200
-    assert client.post("/api/edges",json=body).status_code == 201
+    assert client.post(f"/api/proposals/{pending.json()['id']}/review",json={"action":"accept","expected_version":1}).status_code == 200
     assert client.post("/api/edges",json=body).status_code == 409
     assert client.post("/api/edges",json={**body,"target":body["source"]}).status_code == 422
     assert client.post("/api/edges",json={**body,"type":"reported_in"}).status_code == 422

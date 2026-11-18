@@ -15,7 +15,7 @@ Backups are manual. Each is a complete snapshot, with a separate copy of every p
 
 ## Contents and consistency
 
-- `knowledge.sqlite`: all graph records, papers' parsed text, pending/rejected proposals, projects, map positions/connections, citations, extraction records and revision history.
+- `knowledge.sqlite`: all graph records, papers' parsed text, pending/rejected proposals, projects, map positions/connections, citations, extraction records, revision history, node names/summaries, collapsed views and recoverable graph deletions.
 - `documents/`: every original PDF referenced by that database snapshot.
 - `math-sources/`: saved source mathematics for those papers, including historical source snapshots.
 - `manifest.json`: format version, UTC creation time, table counts and SHA-256/size for every archived file.

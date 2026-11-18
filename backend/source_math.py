@@ -148,7 +148,7 @@ class ApplyRequest(BaseModel):
 
 def pending_plan(store,document_id,source):
     with store.connect() as db:
-        rows=[dict(r) for r in db.execute("SELECT * FROM proposals WHERE document_id=? AND status='pending'",(document_id,))]
+        rows=[dict(r) for r in db.execute("SELECT p.* FROM proposals p LEFT JOIN graph_customizations g ON g.entity_id=p.id WHERE p.document_id=? AND p.status='pending' AND COALESCE(g.archived,0)=0",(document_id,))]
         goal_labels={r['id']:node_label(json.loads(r['payload'])) for r in db.execute('SELECT id,payload FROM nodes WHERE document_id=?',(document_id,))}
     nodes=[];edges=[];protected=[]
     for row in rows:
@@ -203,7 +203,7 @@ def register_source_math(app,store):
             db.execute('BEGIN IMMEDIATE')
             for key in body.node_ids:
                 p=by_id[key];row=db.execute("SELECT * FROM proposals WHERE id=? AND status='pending' AND version=?",(key,p['version'])).fetchone()
-                if not row:raise HTTPException(409,'A claim changed; no formatting was saved')
+                if not row or db.execute('SELECT 1 FROM graph_customizations WHERE entity_id=? AND archived=1',(key,)).fetchone():raise HTTPException(409,'A claim changed; no formatting was saved')
                 before=json.loads(row['payload']);after=p['knowledge']
                 assert before['anchors']==after['anchors'] and before['original_statement']==after['original_statement'] and before['evaluations']==after['evaluations']
                 db.execute('UPDATE proposals SET payload=?,version=version+1 WHERE id=?',(dump(after),key))

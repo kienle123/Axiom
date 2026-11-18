@@ -1,6 +1,6 @@
 # Architecture and initial scientific contracts
 
-Status: implemented vertical slice, database schema v2; extraction contract v1.2. These definitions are a reviewable starting proposal. They should be evaluated with physicists before semantic entity resolution or automated scientific judgments are introduced.
+Status: implemented vertical slice, database schema v3; extraction contract v1.2. These definitions are a reviewable starting proposal. They should be evaluated with physicists before semantic entity resolution or automated scientific judgments are introduced.
 
 ## Component boundaries
 
@@ -15,7 +15,7 @@ SQLite is adequate for the current one-user, one-paper flow, typed edge queries,
 | Decision | Rationale and reconsideration point |
 | --- | --- |
 | FastAPI + Pydantic | Explicit validated extraction/review contracts and inspectable local API. |
-| SQLite + Python sqlite3 | A portable local database with atomic review/revision transactions. Additive v1→v2 migration with a SQLite backup; PostgreSQL only when concurrency requires it. |
+| SQLite + Python sqlite3 | A portable local database with atomic review/revision transactions. Additive v1/v2→v3 migration with a SQLite backup; PostgreSQL only when concurrency requires it. |
 | PyMuPDF text blocks | Direct page text, bounding boxes, PDF bytes and rendered page images make provenance auditable. This is a baseline text parser, not reliable scientific document reconstruction. PyMuPDF licensing must be reviewed before distributing the app under an incompatible license. |
 | Docling deferred | Its richer document model, layout, OCR, table and formula capabilities merit evaluation against an annotated physics corpus. A production integration would implement the same anchored-block boundary. No comparative benchmark has been run, so no accuracy superiority is claimed. |
 | React Flow | Interactive editable cards, selection, pan/zoom, handles, and small focused neighborhoods fit the first workflow. Cytoscape.js offers graph exploration and graph-analysis capabilities to reconsider when large graphs dominate. No scale benchmark has been run. |
@@ -69,9 +69,9 @@ For a conclusion requiring **A and B simultaneously**, create a derivation D, `D
 | edges | UUID, accepted-node endpoint FKs, enum supplied through API, rationale, optional originating proposal, timestamp, unique `(source,target,type)`. No self links. |
 | revisions | Entity UUID, operation, version, before and after snapshots, human note, UTC timestamp. Written in the same transaction as the operation. |
 
-Schema v2 also includes `projects` and `project_documents` (many-to-many membership without copied PDFs); `overview_nodes` and `overview_edges` (versioned personal cards/connections, archived connections and independently saved positions); and `citations` and `citation_indexes` (source-backed bibliography fragments, anchors, source identifiers and optional user-selected local paper links). These six tables are separate from accepted scientific nodes/edges. The export includes all thirteen tables. Citation `anchors` is JSON encoded.
+Schema v2 also includes `projects` and `project_documents` (many-to-many membership without copied PDFs); `overview_nodes` and `overview_edges` (versioned personal cards/connections, archived connections and independently saved positions); and `citations` and `citation_indexes` (source-backed bibliography fragments, anchors, source identifiers and optional user-selected local paper links). These six tables are separate from accepted scientific nodes/edges. Schema v3 adds `graph_customizations` for names, summaries, collapse state and recoverable deletion; the export includes all fourteen tables. Citation `anchors` is JSON encoded.
 
-Existing v1 databases are snapshotted using SQLite's backup API before a transactional additive migration. Unsupported future versions are refused. Service activation has a separate pre-update snapshot and restores the old database and service files after activation failure. Snapshots do not include PDFs and are not a scheduled full-backup system.
+Existing v1/v2 databases are snapshotted using SQLite's backup API before a transactional additive migration. Unsupported future versions are refused. Service activation has a separate pre-update snapshot and restores the old database and service files after activation failure. Snapshots do not include PDFs and are not a scheduled full-backup system.
 
 Scientific data contracts are in `backend/models.py`; `Extraction.model_json_schema()` produces the extraction schema. The provider uses an equivalent strict variant where all object properties are required and extras are forbidden. Python validation is repeated after generation. The schema includes source anchors, exact original statement, canonical statement, interpretation, assumptions, conditions, parameters, units, uncertainty, optional LaTeX, concepts, notes and the three independent assessments.
 
@@ -83,9 +83,9 @@ PDF anchors use one-based pages and `[x0,y0,x1,y1]` in **displayed-page top-left
 
 Quotes must be contiguous matches after whitespace normalization in an actually supplied block. Original extracted statements must be contained in an anchored quote. These checks prove only a text match, not that the source entails the normalized claim. Model-provided LaTeX is unverified. No parser confidence score is fabricated.
 
-### Export format v2
+### Export format v3
 
-`GET /api/export` returns `format=axiom-knowledge-graph`, `schema_version=2.0`, an export timestamp, and `tables` arrays. Tables contain the exact SQLite records listed above. Fields named `payload`, `metadata`, `warnings`, `bbox`, `config`, `input`, `output`, `before`, and `after` contain JSON-encoded strings when the underlying field is JSON; output may be invalid raw model text or null on a failed request. Decode according to the table contract. Plain fields such as passage text and rationale remain strings.
+`GET /api/export` returns `format=axiom-knowledge-graph`, `schema_version=3.0`, an export timestamp, and `tables` arrays. Tables contain the exact SQLite records listed above. Fields named `payload`, `metadata`, `warnings`, `bbox`, `config`, `input`, `output`, `before`, and `after` contain JSON-encoded strings when the underlying field is JSON; output may be invalid raw model text or null on a failed request. Decode according to the table contract. Plain fields such as passage text and rationale remain strings.
 
 PDF bytes are deliberately external to this JSON; document IDs and hashes identify files under `documents/<id>.pdf` in the data directory. A complete backup includes the whole stopped data directory. JSON reimport, JSON-LD and remote sync are future work. No graph state relies on conversation memory.
 
@@ -111,7 +111,7 @@ PDF import uses the existing content-hash deduplication path. Zotero titles/auth
 
 `PATCH /api/nodes/{id}` accepts pending node proposals and accepted nodes, with optimistic versions and immutable source statements/anchors. A pending edit updates its current canonical payload and writes `edit_proposal` history without accepting it. The original extraction remains in the first proposal revision and the immutable run output. Acceptance uses the current version and canonical payload. Optional revision notes default to an explicit save note. Type changes cannot violate existing reviewed relationship roles.
 
-Extracted edges require source anchors validated against supplied passages. Pending edge payloads retain them; reviewed graph edges retrieve the anchors from their originating proposal, so the existing SQL edge table and thirteen-table export remain compatible. Legacy proposals without relationship anchors remain readable. All generated assessments remain unknown.
+Extracted edges require source anchors validated against supplied passages. Pending edge payloads retain them; reviewed graph edges retrieve the anchors from their originating proposal, so the existing SQL edge table remains compatible; export v3 also includes graph customizations. Legacy proposals without relationship anchors remain readable. All generated assessments remain unknown.
 
 Offline source-structure heuristics recognize explicitly labeled local results, uniquely resolvable references, explicit derivation inputs and performed-procedure/result pairs. External or ambiguous result labels are not resolved as local premises; proof goal labels are excluded from the proof's inputs. Joint inputs use common proof/derivation nodes. Future proposed experiments are not represented as performed work. Offline analysis permits 200 nodes/600 edges, with a separate 12-sentence generic-claim selection limit. Model output remains capped at 40 nodes/100 edges. Selection and truncation diagnostics remain explicit. The configured model receives the paper profile, expanded role definitions and edge-evidence requirements. Its input remains bounded to 28,000 characters, prioritizing source headings and later reasoning passages. No unrestricted inference engine or proof checker is introduced.
 
@@ -159,3 +159,15 @@ SQLite online backup captures a consistent database. Only its referenced immutab
 `CitedText` owns one text-flow wrapper around prose, citation controls and math fragments. Flex-based linked-claim cards therefore have two children (icon and text), rather than one flex item per fragment. Explicit inline and display formulas have bounded, independently scrollable wrappers; prose wraps normally and conditions/assumptions use separate label/value rows. Source-reader layout responds to its available container width, including the space left by an open inspector. Desktop detail panels retain a readable minimum width, and the whole workspace stacks its panels when their container becomes too narrow.
 
 `PdfExcerpt.tsx` uses checked displayed-page crop geometry from `sourceGeometry.ts` to render the original local PDF notation. Source evidence boxes display that crop by default, with unmodified extracted quotations in a disclosure. `SourceTypesetting` automatically expands when a statement contains mathematical symbols outside explicit math delimiters; this is a display hint, not mathematical reconstruction. The same components serve existing records and future offline/model proposals. No extraction, source quotation, assessment, relationship or revision is rewritten by this presentation change.
+
+## Paper graph editing and presentation
+
+`graph_editing.py` handles active/deleted visibility, optimistic presentation versions, user-authored pending links, link corrections and restoration. `graph_customizations` has one optional row per node/link, with a JSON payload, deletion flag, version and paper FK. The union of accepted nodes and pending proposals remains the scientific source of truth; presentation does not modify Knowledge or the extraction contract v1.2. Schema-v1/v2 upgrades create a pre-migration SQLite backup and retain every previous row.
+
+`PATCH /graph/nodes/{id}/presentation` and atomic batch `PATCH /graph/presentation` store card state. `PATCH /nodes/{id}` can atomically save scientific content plus presentation, checking both versions. `POST /edges` creates a human-authored pending edge when either endpoint is pending (associated with that endpoint's original run, explicitly marked as human-created); otherwise it creates a reviewed user edge. This never accepts the endpoints or rewrites run outputs. Scientific links are scoped to one paper.
+
+`PATCH /edges/{id}` corrects source, target, type and rationale with semantic and graph-version guards. Changes of direction/endpoints/type clear current anchors; the original edge/evidence remains in revisions and raw extraction output. Existing reviewed links cannot be retargeted to pending endpoints. Duplicate, self and role-invalid links are rejected.
+
+`DELETE /graph/nodes/{id}` and `/graph/edges/{id}` set recoverable deletion state. Graph queries and paper counts omit deleted nodes and links hidden by endpoints. `GET /graph/deleted` exposes explicit deletions; `POST /graph/deleted/{kind}/{id}/restore` revalidates roles and visibility. Explicitly deleted links stay deleted when a node is restored. Source objects/provenance are protected. Source-math formatting skips deleted proposals and rechecks deletion within its write transaction. History records semantic and graph-view versions separately and is read chronologically. No cascade destroys scientific rows.
+
+Frontend cards use a user name or source-based default, plus an editable/ bounded source summary when expanded. Proof labels can use a unique `proved_by` goal. React Flow changes keep current session drag positions through edits/collapse, while durable collapse state is read from SQLite. Link editing, deleted-item restoration, and global collapse controls are available from each paper graph.

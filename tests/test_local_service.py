@@ -286,7 +286,7 @@ def test_failed_activation_restores_pre_upgrade_database_and_service(tmp_path, m
     def fail_after_upgrade(*args):
         Store(p.data)
         with sqlite3.connect(p.data / 'knowledge.sqlite') as db:
-            assert db.execute('PRAGMA user_version').fetchone()[0] == 2
+            assert db.execute('PRAGMA user_version').fetchone()[0] == 3
         raise RuntimeError('Simulated post-migration failure')
     monkeypatch.setattr(service,'prepare_release',lambda *a:None)
     monkeypatch.setattr(service,'is_loaded',lambda *a:loaded['value'])

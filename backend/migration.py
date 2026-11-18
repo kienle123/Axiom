@@ -6,7 +6,7 @@ import sqlite3
 import uuid
 from contextlib import closing, contextmanager
 from pathlib import Path
-from .store import ALL_TABLES, LEGACY_TABLES, Store, now
+from .store import ALL_TABLES, DATABASE_VERSION, LEGACY_TABLES, Store, now
 
 TABLES = ALL_TABLES
 
@@ -50,8 +50,8 @@ def inspect_workspace(root: Path):
             raise RuntimeError("SQLite integrity check failed")
         if db.execute("PRAGMA foreign_key_check").fetchone():
             raise RuntimeError("Workspace has dangling database references")
-        if db.execute("PRAGMA user_version").fetchone()[0] not in (1, 2):
-            raise RuntimeError("Migration only supports workspace schema 1 or 2")
+        if db.execute("PRAGMA user_version").fetchone()[0] not in range(1, DATABASE_VERSION + 1):
+            raise RuntimeError(f"Migration only supports workspace schemas 1 through {DATABASE_VERSION}")
         counts = {table: db.execute(f"SELECT count(*) FROM {table}").fetchone()[0] for table in present_tables(db)}
         for doc_id, expected in db.execute("SELECT id,sha256 FROM documents"):
             if str(uuid.UUID(doc_id)) != doc_id:

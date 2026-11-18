@@ -129,6 +129,7 @@ def build_archive(workspace, destination):
             copied_db.execute("PRAGMA journal_mode=DELETE")
         with readonly_database(stage / "knowledge.sqlite") as db:
             documents = dict(db.execute("SELECT id,sha256 FROM documents"))
+            database_schema = db.execute("PRAGMA user_version").fetchone()[0]
         (stage / "documents").mkdir(mode=0o700)
         for doc_id, expected in documents.items():
             if str(uuid.UUID(doc_id)) != doc_id:
@@ -154,7 +155,7 @@ def build_archive(workspace, destination):
         files = {p.relative_to(stage).as_posix(): {"sha256": file_hash(p), "bytes": p.stat().st_size}
                  for p in sorted(stage.rglob("*")) if p.is_file()}
         manifest = {"format": FORMAT, "version": 1, "created_at": now(),
-                    "database_schema": 2, "counts": counts, "files": files,
+                    "database_schema": database_schema, "counts": counts, "files": files,
                     "excluded": ["credentials", "application runtime", "logs", "analysis cache", "older database backups"],
                     "note": "A full research snapshot. Local archive verification does not confirm Google Drive upload."}
         with zipfile.ZipFile(destination, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=3) as archive:

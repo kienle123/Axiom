@@ -5,10 +5,11 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-DATABASE_VERSION = 2
+DATABASE_VERSION = 3
 LEGACY_TABLES = ("documents", "passages", "runs", "proposals", "nodes", "edges", "revisions")
 PROJECT_TABLES = ("projects", "project_documents", "overview_nodes", "overview_edges", "citations", "citation_indexes")
-ALL_TABLES = LEGACY_TABLES + PROJECT_TABLES
+GRAPH_TABLES = ("graph_customizations",)
+ALL_TABLES = LEGACY_TABLES + PROJECT_TABLES + GRAPH_TABLES
 
 def uid():
     return str(uuid.uuid4())
@@ -99,6 +100,16 @@ CREATE TABLE IF NOT EXISTS citation_indexes (
 );
 """
 
+GRAPH_DDL = """
+CREATE TABLE IF NOT EXISTS graph_customizations (
+ entity_id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('node','edge')),
+ document_id TEXT REFERENCES documents(id), payload TEXT NOT NULL DEFAULT '{}',
+ archived INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL DEFAULT 1,
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS graph_customizations_document ON graph_customizations(document_id,archived);
+"""
+
 class Store:
     def __init__(self, root: Path):
         self.root = root
@@ -106,21 +117,21 @@ class Store:
         (root / "documents").mkdir(exist_ok=True)
         with self.connect() as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, 1, DATABASE_VERSION):
+            if version not in (0, 1, 2, DATABASE_VERSION):
                 raise RuntimeError(f"Workspace schema {version} is not supported by this Axiom version; no changes were made")
-            if version == 1:
+            if 0 < version < DATABASE_VERSION:
                 backups = root / "backups"
                 backups.mkdir(exist_ok=True, mode=0o700)
-                backup = sqlite3.connect(backups / f"before-schema-2-{uid()}.sqlite")
+                backup = sqlite3.connect(backups / f"before-schema-{DATABASE_VERSION}-{uid()}.sqlite")
                 try:
                     db.backup(backup)
                 finally:
                     backup.close()
-                for path in backups.glob("before-schema-2-*.sqlite"):
+                for path in backups.glob(f"before-schema-{DATABASE_VERSION}-*.sqlite"):
                     path.chmod(0o600)
             if version < DATABASE_VERSION:
                 db.execute("PRAGMA journal_mode=WAL")
-                db.executescript("BEGIN IMMEDIATE;\n" + DDL + PROJECT_DDL + f"\nPRAGMA user_version={DATABASE_VERSION};\nCOMMIT;")
+                db.executescript("BEGIN IMMEDIATE;\n" + DDL + PROJECT_DDL + GRAPH_DDL + f"\nPRAGMA user_version={DATABASE_VERSION};\nCOMMIT;")
 
     def recover_interrupted_runs(self):
         """Called only by the runner after taking the exclusive workspace lock."""
