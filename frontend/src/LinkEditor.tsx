@@ -28,7 +28,7 @@ export default function LinkEditor({edge,initial,nodes,graph,onClose,onChanged}:
     finally {setBusy(false);}
   }
   return <Modal title={edge?'Edit link':'Add a link'} onClose={()=>{if(!busy)onClose();}}>
-    <p className="modal-description">Connect two nodes in this paper and explain the relationship. Direction runs from the first node to the second.</p>
+    <p className="modal-description">Read the relationship as “From [relationship] To.” The graph places prerequisites before results.</p>
     <label className="field-label">From<select disabled={busy} value={draft.source} onChange={e=>setDraft(d=>({...d,source:e.target.value}))}><option value="">Choose a node</option>{choices.map(n=><option key={n.id} value={n.id}>{nodeName(n,graph)} · {n.candidate?'pending':'reviewed'}</option>)}</select></label>
     <label className="field-label">Relationship<select disabled={busy} value={draft.type} onChange={e=>setDraft(d=>({...d,type:e.target.value}))}>{relations.filter(r=>r!=='reported_in').map(r=><option key={r} value={r}>{humanize(r)}</option>)}</select></label>
     <label className="field-label">To<select disabled={busy} value={draft.target} onChange={e=>setDraft(d=>({...d,target:e.target.value}))}><option value="">Choose a node</option>{choices.map(n=><option key={n.id} value={n.id}>{nodeName(n,graph)} · {n.candidate?'pending':'reviewed'}</option>)}</select></label>

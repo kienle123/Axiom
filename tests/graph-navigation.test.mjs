@@ -1,0 +1,43 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import ts from 'typescript';
+const compiled=ts.transpileModule(await readFile(new URL('../frontend/src/graphNavigation.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText;
+const {dependency,flowLabel,traceIds,connectionGroups,overviewIds,sourceOrder,outlineGroups}=await import('data:text/javascript;base64,'+Buffer.from(compiled).toString('base64'));
+const node=(id,type='claim',anchors=[])=>({id,type,anchors});
+const edge=(source,target,type,extra={})=>({id:source+'-'+target+'-'+type,source,target,type,...extra});
+const g={nodes:[node('a','assumption'),node('l','lemma'),node('p','proof'),node('t','theorem'),node('c','corollary'),node('e','experiment'),node('q','claim'),node('s','source')],edges:[edge('l','a','requires'),edge('p','l','requires'),edge('t','p','proved_by'),edge('c','t','derived_from'),edge('e','t','supports',{candidate:true}),edge('t','q','contradicts'),edge('q','a','equivalent_to'),edge('t','s','reported_in',{structural:true})]};
+const sorted=ids=>[...ids].sort();
+test('stored scientific relations project to consistent input-to-result flow without mutation',()=>{
+ for(const type of ['requires','derived_from','proved_by','tested_by','measured_by','uses_method']){const e=edge('result','input',type);assert.deepEqual(dependency(e),{input:'input',result:'result'});assert.equal(e.source,'result');}
+ assert.deepEqual(dependency(edge('evidence','claim','supports')),{input:'evidence',result:'claim'});
+ assert.equal(flowLabel(edge('t','p','proved_by')),'proves');
+ assert.equal(dependency(edge('a','b','requires',{structural:true})),null);
+});
+test('prerequisites and consequences traverse multiple hops with correct supports direction',()=>{
+ assert.deepEqual(sorted(traceIds(g,'t','prerequisites')),['a','e','l','p','t']);
+ assert.deepEqual(sorted(traceIds(g,'l','consequences')),['c','l','p','t']);
+ assert.deepEqual(sorted(traceIds(g,'t','consequences')),['c','t']);
+});
+test('relatedness, contradiction, and document membership are not prerequisites',()=>{
+ assert.deepEqual(sorted(traceIds(g,'q','prerequisites')),['q']);
+ assert.deepEqual(sorted(traceIds(g,'s','consequences')),[]);
+ const grouped=connectionGroups(g,'t');
+ assert.equal(grouped.prerequisites.length,2);assert.equal(grouped.consequences.length,1);assert.deepEqual(grouped.related.map(e=>e.type),['contradicts']);
+});
+test('cycles and dangling or missing nodes terminate without inventing nodes',()=>{
+ const graph={nodes:[node('a'),node('b')],edges:[edge('a','b','requires'),edge('b','a','requires'),edge('a','missing','requires')]};
+ assert.deepEqual(sorted(traceIds(graph,'a','prerequisites')),['a','b']);assert.deepEqual([...traceIds(graph,'missing','prerequisites')],[]);
+});
+test('traces are not truncated by the overview or former seven-node limit',()=>{
+ const graph={nodes:Array.from({length:160},(_,i)=>node(String(i))),edges:Array.from({length:159},(_,i)=>edge(String(i+1),String(i),'requires'))};
+ assert.equal(traceIds(graph,'159','prerequisites').size,160);
+});
+test('overview includes recorded results and their direct arguments with a visible cap',()=>{
+ const ids=overviewIds(g);assert.ok(ids.has('t')&&ids.has('c')&&ids.has('p'));assert.ok(!ids.has('s'));assert.ok(ids.size<=12);assert.equal(overviewIds(g,2).size,2);
+});
+test('outline covers every scientific type once and orders anchors by source location',()=>{
+ const types=outlineGroups.flatMap(g=>g.types);assert.equal(new Set(types).size,16);assert.equal(types.length,16);assert.equal(types.includes('source'),false);
+ const nodes=[node('manual'),node('late','claim',[{passage_id:'p2'}]),node('early','lemma',[{passage_id:'p1'}])];
+ assert.deepEqual(sourceOrder(nodes,[{id:'p1'},{id:'p2'}]).map(n=>n.id),['early','late','manual']);assert.equal(nodes[0].id,'manual');
+});
