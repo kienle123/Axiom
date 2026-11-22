@@ -2,17 +2,18 @@ import {useEffect,useState} from 'react';
 import {ArrowUpRight,Search,ShieldCheck} from 'lucide-react';
 import {api} from './api';
 import SourceMath from './SourceMath';
-import {humanize} from './types';
+import {humanize,type SemanticReport} from './types';
+import {SemanticEvidence} from './SemanticRetrieval';
 type Issue={kind:string;message:string;page?:number;excerpt?:string;anchors:{passage_id:string;quote:string}[]};
 type Preview={version:string;nlp:{model:string;model_version:string;spacy:string};stats:{passages:number;units:number;chunks:number;nodes:number;edges:number;tokens:number;analysis_seconds:number;diagnostic_counts:Record<string,number>};cache:{hit:boolean;seconds:number;database_bytes:number;path:string};limitations:string[];diagnostics:Issue[];total_diagnostics:number};
 type Hit={id:number;role:string;label:string;section:string;page:number;text:string;rank:number;anchors:{passage_id:string;quote:string}[]};
-export default function OfflineAnalysis({documentId,onSource,onChanged}:{documentId:string;onSource:(id:string)=>void;onChanged?:()=>Promise<unknown>}){
+export default function OfflineAnalysis({documentId,onSource,onChanged,semantic}:{documentId:string;onSource:(id:string)=>void;onChanged?:()=>Promise<unknown>;semantic?:SemanticReport}){
  const [data,setData]=useState<Preview|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true),[limit,setLimit]=useState(50),[query,setQuery]=useState(''),[hits,setHits]=useState<Hit[]|null>(null),[searching,setSearching]=useState(false);
  useEffect(()=>{let live=true;setLoading(true);setError('');api<Preview>(`/documents/${documentId}/analysis?limit=${limit}`).then(d=>{if(live)setData(d);}).catch(e=>{if(live)setError(e.message);}).finally(()=>{if(live)setLoading(false);});return()=>{live=false;};},[documentId,limit]);
  useEffect(()=>{setHits(null);setQuery('');setData(null);setLimit(50);},[documentId]);
  async function search(){setSearching(true);setError('');try{const r=await api<{results:Hit[]}>(`/documents/${documentId}/analysis/search?q=${encodeURIComponent(query)}`);setHits(r.results);}catch(e){setError(e instanceof Error?e.message:'Search failed');}finally{setSearching(false);}}
  return <div className="offline-analysis"><div className="analysis-heading"><div><span className="eyebrow">CPU SOURCE ANALYSIS</span><h2>Inspect the gaps.</h2><p>Check source structure, unresolved references and withheld connections. Preview and save source-math formatting below; scientific validity remains unassessed.</p></div><ShieldCheck size={25}/></div>
- <SourceMath documentId={documentId} onChanged={onChanged}/>{error&&<p role="alert" className="error-copy">{error}</p>}{loading&&!data&&<p role="status" className="subtle">Analyzing locally with structural rules and spaCy…</p>}
+ <SemanticEvidence report={semantic} onSource={onSource}/><SourceMath documentId={documentId} onChanged={onChanged}/>{error&&<p role="alert" className="error-copy">{error}</p>}{loading&&!data&&<p role="status" className="subtle">Analyzing locally with structural rules and spaCy…</p>}
  {data&&<><div className="analysis-stats"><div><strong>{data.stats.units}</strong><span>Structural units</span></div><div><strong>{data.stats.chunks}</strong><span>Search chunks</span></div><div><strong>{data.stats.edges}</strong><span>PDF-rule connections</span></div><div><strong>{data.total_diagnostics}</strong><span>Review notices</span></div></div>
  <div className="analysis-note">A source quote confirms where a connection came from. It does not establish that the reasoning is correct. Unreported implicit dependencies may still be missing.</div>
  <form className="analysis-search" onSubmit={e=>{e.preventDefault();if(query.trim())void search();}}><input aria-label="Search source context" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Find an assumption, theorem or equation…"/><button className="button" disabled={searching||!query.trim()}><Search size={15}/>{searching?'Searching…':'Search source'}</button></form>

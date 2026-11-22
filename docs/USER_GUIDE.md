@@ -86,6 +86,14 @@ For a paper with a unique versioned arXiv ID, choose **Extract knowledge → Off
 
 Run **Propose knowledge** with **Use saved TeX references for this extraction** checked. Axiom adds pending dependency links when it can uniquely match the referenced result and explicit use to the PDF. It reports the number added and records the reasons for withheld links in the current run export. Equation-only labels, implicit dependencies, and complex macros are outside this pass. Uncheck the option for a PDF-only dependency run with the same paper settings.
 
+### Find related passages offline
+
+Choose **Extract knowledge → Offline suggestions → Download MiniLM** to save the CPU model and its tokenizer once. Select **Use local MiniLM for this extraction** to search the same paper for source passages related to isolated nodes and unresolved references. Subsequent runs can work offline and reuse unchanged chunk embeddings. Axiom continues with its standard offline rules if the local model is unavailable.
+
+Open **Semantic source candidates** in the **Review inbox** or **Analysis & gaps** to compare the query and matching PDF passages. Similarity ranks passages for review. Scientific links still need supporting source evidence.
+
+Model files live under `<data-dir>/models/all-MiniLM-L6-v2/`. The disposable `semantic-embeddings.sqlite` cache lives beside the offline analysis cache. On a standard macOS install this is `~/Library/Caches/Axiom/`.
+
 ## Export and backup
 
 Use **Backups** in the top bar to save a verified full snapshot to a signed-in Google Drive for desktop account. See [Google Drive backups](BACKUPS.md) for storage, upload status and restoration. Backups are manual and include PDFs and saved math sources.

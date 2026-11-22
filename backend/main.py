@@ -23,6 +23,7 @@ from .analysis_cache import AnalysisCache,cache_path
 from .source_math import register_source_math,load_source
 from .source_tex import load_tex
 from .offline_pipeline import PIPELINE_VERSION
+from .semantic_model import model_directory, register_semantic_setup
 from .zotero import register_zotero
 from .projects import register_projects
 from .citations import index_document, register_citations
@@ -204,6 +205,8 @@ def create_app(data_dir: Path | None = None):
                 provider = OfflineProvider(
                     body.paper_kind, cache=AnalysisCache(cache_path(store.root)),
                     math_source=load_source(store, document_id), tex_source=tex_source,
+                    semantic=(model_directory(store.root), cache_path(store.root).with_name('semantic-embeddings.sqlite'))
+                        if body.use_semantic_retrieval else None,
                 )
             result, raw = provider.extract(supplied)
             validate_provenance(result, supplied)
@@ -264,13 +267,16 @@ def create_app(data_dir: Path | None = None):
                     if analysis.get('source_math'):config['source_math']=analysis['source_math']
                     if provider.tex_report:
                         config['source_tex'] = provider.tex_report
+                    if provider.semantic_report:
+                        config['semantic'] = provider.semantic_report
                 config["paper_kind"]=result.paper_kind
                 config["relationship_count"]=new_edges
                 config["reused_node_count"]=len(reused_node_ids)
                 db.execute("UPDATE runs SET status='complete', output=?,config=? WHERE id=?", (raw,dump(config),run_id))
                 discard_superseded_extractions(db, document_id)
             return {"id": run_id, "count": new_nodes, "edges": new_edges, "reused_nodes": len(reused_node_ids),
-                    "limitations": result.limitations,"paper_kind":result.paper_kind, "coverage": config["coverage"], "source_tex": config.get('source_tex')}
+                    "limitations": result.limitations,"paper_kind":result.paper_kind, "coverage": config["coverage"], "source_tex": config.get('source_tex'),
+                    "semantic": {key: value for key, value in config['semantic'].items() if key != 'suggestions'} if 'semantic' in config else None}
         except (ValueError, ValidationError, KeyError, IndexError, TypeError, httpx.HTTPError) as exc:
             # Never expose upstream response bodies or credentials to the browser.
             message = str(exc) if isinstance(exc, ValueError) and not isinstance(exc, ValidationError) else f"Model output or request failed validation ({type(exc).__name__})"
@@ -434,6 +440,7 @@ def create_app(data_dir: Path | None = None):
     register_zotero(app,store,ingest,add_to_project)
     register_citations(app,store)
     register_analysis(app,store)
+    register_semantic_setup(app,store)
     register_source_math(app,store)
     register_backups(app,store)
     register_graph_editing(app,store)

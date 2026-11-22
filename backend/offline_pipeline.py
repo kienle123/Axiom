@@ -8,7 +8,7 @@ from .local_nlp import sentences,identity
 from .models import Anchor,ExtractedNode,ExtractedEdge,Extraction,NodeType
 from .proof_links import calculation_cases,calculation_pointers,match_calculation_results,proof_locations,result_copies,statement_parts,syntheses
 
-PIPELINE_VERSION='cpu-structure-v8'
+PIPELINE_VERSION='cpu-structure-v9'
 REFERENCE=re.compile(r'\b(?P<kind>Theorems?|Lemmas?|Propositions?|Corollar(?:y|ies)|Claims?|Definitions?|Assumptions?|Equations?|Eqns?\.|Eqs?\.)\s*\(?(?P<label>'+LABEL+r')\)?(?=\s|[.,;:)]|$)',re.I)
 PREVIOUS=re.compile(r'\b(?:the\s+)?(?:previous|preceding)\s+(lemma|theorem|proposition|corollary|claim)\b',re.I)
 CUE=re.compile(r'\b(?:by|using|use|uses|used|applying|apply|combine|combining|from|require|requires|invoking|invoke|proved?|proven|follows?|utilizing)\b',re.I)
@@ -76,7 +76,7 @@ def analyze(passages,profile='auto'):
         for sentence in data['sentences']:
             sentence={**sentence,'start':sentence['start']+chunk['start'],'end':sentence['end']+chunk['start']}
             nlp.setdefault(chunk['unit_id'],[]).append(sentence)
-    nodes=[];edges=[];node_by_unit={};seen_nodes={};seen_edges=set();definitions={};goals={};selection_omissions=[]
+    nodes=[];edges=[];node_by_unit={};node_units={};seen_nodes={};seen_edges=set();definitions={};goals={};selection_omissions=[]
     def diagnostic(kind,message,unit,anchors=None,**extra):
         diagnostics.append({'kind':kind,'message':message,'unit_id':unit.id,'page':unit.page,'anchors':[a.model_dump() for a in (anchors or unit.anchors()[:1])],**extra})
     def add_node(kind,unit,text=None,anchors=None,suffix='',notes=''):
@@ -102,7 +102,7 @@ def analyze(passages,profile='auto'):
             (' Displayed excerpt/source anchors are truncated; inspect the full structural unit.' if truncated else '')+
             (' A mathematical expression appears incomplete in stored PDF text; inspect the original page.' if math_gap else '')+
             (' Proof end marker was not recovered; completeness is unknown.' if unit.role=='proof' and unit.incomplete else ''))
-        nodes.append(node);seen_nodes[identity]=node
+        nodes.append(node);seen_nodes[identity]=node;node_units[node.key]=unit.id
         if math_gap:diagnostic('math_text_gap','A mathematical expression appears incomplete in the stored text. The source PDF must be checked; no expression was reconstructed.',unit,evidence[:2])
         if conditions and unit.role in MATH|{'conjecture'}:diagnostic('conditional_statement','This statement has explicit conditions; those conditions are retained but may not be linked to separate assumption/hypothesis nodes.',unit,evidence[:1])
         if truncated:diagnostic('truncated_node','The displayed node is an excerpt of a longer source unit.',unit,evidence[:1])
@@ -183,7 +183,7 @@ def analyze(passages,profile='auto'):
         for sentence in nlp.get(unit.id,[]):
             if statement_end is not None and sentence['end']>statement_end:continue
             text=sentence['text'];refs=references(text);prev=list(PREVIOUS.finditer(text))
-            if unit.role in ('proof','derivation') and re.search(r"\b(?:[A-Z][\w–-]+[’']s|[A-Z][\w–-]+[–-][A-Z][\w–-]+|interlacing|Chernoff)\s+(?:theorem|bound|inequality)\b",text):
+            if (unit.role in ('proof','derivation') or CUE.search(text)) and re.search(r"\b(?:[A-Z][\w´’–-]+[’']s|[A-Z][\w´’–-]+[–-][A-Z][\w´’–-]+|interlacing|Chernoff)\s+(?:theorem|bound|inequality)\b",text):
                 diagnostic('named_result','A named or unnumbered result was mentioned. Name aliases are not resolved to numbered local results; a dependency may be missing.',unit,unit.anchors(sentence['start'],sentence['end']),excerpt=text)
             refs=[r for r in refs if not (r['start']<20 and ((unit.role==r['kind'] and unit.label.lower()==r['label']) or (unit.role=='proof' and unit.goal_kind==r['kind'] and (unit.goal or '').lower()==r['label'])))]
             if not refs and not prev:continue
@@ -353,6 +353,6 @@ def analyze(passages,profile='auto'):
     result=Extraction(paper_kind=kind,understanding='Structural units, scoped references, local spaCy rules and BM25-indexable chunks. All scientific content remains unreviewed.',nodes=nodes,edges=edges,limitations=limitations)
     counts={}
     for d in diagnostics:counts[d['kind']]=counts.get(d['kind'],0)+1
-    return {'version':PIPELINE_VERSION,'nlp':identity(),'units':[u.record() for u in units],'chunks':chunks,'diagnostics':diagnostics,
+    return {'version':PIPELINE_VERSION,'nlp':identity(),'units':[u.record() for u in units],'node_units':node_units,'chunks':chunks,'diagnostics':diagnostics,
         'stats':{'passages':len(passages),'units':len(units),'chunks':len(chunks),'nodes':len(nodes),'edges':len(edges),'tokens':sum(d['tokens'] for d in parsed),'diagnostic_counts':counts,'analysis_seconds':round(time.perf_counter()-started,4)},
         'extraction':result.model_dump(mode='json')}

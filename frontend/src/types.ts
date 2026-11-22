@@ -26,7 +26,13 @@ export interface Paper {
 }
 export interface Passage {id: string; page: number; bbox: [number, number, number, number]; text: string}
 export interface Graph {nodes: GraphNode[]; edges: GraphEdge[]}
-export interface Run {id: string; mode: string; status: string; created_at: string; error?: string; config: {coverage: string; passage_count: number; total_passages: number; model: string;paper_kind?:string;relationship_count?:number;use_tex_references?:boolean;source_tex?:{edges_added?:number;references_considered?:number;skipped?:Record<string,number>;error?:string}}; output: string | null}
+export interface SemanticReport {
+  status:'complete'|'unavailable'|'no_queries';message?:string;
+  suggestions:{reason:string;page?:number;anchors:Knowledge['anchors'];matches:{
+    unit_id:string;role:string;label:string;page:number;score:number;anchors:Knowledge['anchors'];
+  }[]}[];
+}
+export interface Run {id: string; mode: string; status: string; created_at: string; error?: string; config: {coverage: string; passage_count: number; total_passages: number; model: string;paper_kind?:string;relationship_count?:number;use_tex_references?:boolean;source_tex?:{edges_added?:number;references_considered?:number;skipped?:Record<string,number>;error?:string};semantic?:SemanticReport}; output: string | null}
 export interface Revision {id: string; action: string; version: number; note: string; created_at: string; before: Knowledge | null; after: Knowledge}
 
 export interface Project {id: string; name: string; description: string; version: number; document_ids: string[]}

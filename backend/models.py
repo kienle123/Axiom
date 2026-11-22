@@ -150,6 +150,7 @@ class ExtractionRequest(StrictModel):
     mode: Literal["offline", "model"] = "offline"
     allow_transmission: bool = False
     use_tex_references: bool = True
+    use_semantic_retrieval: bool = False
 
 class EdgeInput(StrictModel):
     source: str
