@@ -185,7 +185,7 @@ export default function App() {
   const paperGraph=useMemo(()=>{const ids=new Set(paperNodes.map(n=>n.id));return {nodes:paperNodes,edges:graph.edges.filter(e=>ids.has(e.source)&&ids.has(e.target))};},[paperNodes,graph.edges]);
   const filtered=useMemo(()=>paperNodes.filter(n=>
     (kind==='all'||n.type===kind)&&(status==='all'||(status==='pending'?n.candidate:!n.candidate))&&
-    (!query||[n.name??'',n.summary??'',n.statement,n.original_statement,n.type,...n.concepts].join(' ').toLowerCase().includes(query.toLowerCase()))),[paperNodes,kind,status,query]);
+    (!query||[nodeName(n,paperGraph),n.summary??'',n.statement,n.original_statement,n.type,...n.concepts].join(' ').toLowerCase().includes(query.toLowerCase()))),[paperGraph,paperNodes,kind,status,query]);
   const scientificCount=filtered.filter(n=>n.type!=='source').length;
   const viewCount=showProvenance||!scientificCount?filtered.length:scientificCount;
   const visibleGraph=useMemo(()=>{

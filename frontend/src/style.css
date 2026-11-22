@@ -68,7 +68,46 @@
 .graph-edit-tools>span{flex:1}.graph-edit-tools .button{font-size:.8125rem;padding:7px 10px}.graph-edit-tools .text-button{font-size:.8125rem}
 .node-name{min-width:0;font-size:1rem;font-weight:600;line-height:1.6;color:#4c6943;padding:0 14px 8px;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .knowledge-card .node-statement{font-size:1rem;font-weight:400;line-height:1.7;padding-top:0;-webkit-line-clamp:4}
-.knowledge-card.is-collapsed .node-name{padding-bottom:14px;-webkit-line-clamp:3}.knowledge-card.is-collapsed{min-height:0;height:auto}
+.knowledge-marker{--marker-color:#597953;display:grid;place-items:center;position:relative;border:2px solid var(--marker-color);border-radius:50%;background:color-mix(in srgb,var(--marker-color) 23%,#fff);color:var(--marker-color);cursor:pointer}
+.knowledge-marker.theorem,.knowledge-marker.lemma,.knowledge-marker.proposition,.knowledge-marker.corollary{--marker-color:#685a92}
+.knowledge-marker.proof,.knowledge-marker.derivation{--marker-color:#896241}
+.knowledge-marker.experiment,.knowledge-marker.experimental_claim{--marker-color:#34747b}
+.knowledge-marker.source{--marker-color:#716482}
+.knowledge-marker.is-candidate{background:#fff;border-style:dashed}
+.knowledge-marker.is-selected,.react-flow__node:focus-visible .knowledge-marker{outline:2px solid #406e53;outline-offset:3px}
+.knowledge-marker .react-flow__handle{width:7px;height:7px;border:1px solid #fff;background:var(--marker-color);opacity:0}
+.knowledge-marker:hover .react-flow__handle,.knowledge-marker:focus-within .react-flow__handle,.react-flow__handle.connectionindicator{opacity:1}
+.marker-label{position:absolute;top:calc(100% + 6px);left:50%;transform:translateX(-50%);width:max-content;max-width:134px;padding:0 3px;border-radius:3px;background:#f8f9f5;color:#293d32;text-align:center;font-size:14px;font-weight:550;line-height:17px;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.knowledge-marker.is-selected .marker-label{background:#dceadf;color:#244c36}
+.marker-expand{position:absolute;bottom:100%;left:50%;transform:translateX(-50%);background:white;opacity:0}
+.knowledge-marker:hover .marker-expand,.knowledge-marker:focus-within .marker-expand,.marker-expand:focus-visible{opacity:1}
+.react-flow__edge.compact-graph-edge .react-flow__edge-textwrapper{opacity:0;pointer-events:none}
+.react-flow__edge.compact-graph-edge:hover .react-flow__edge-textwrapper,.react-flow__edge.compact-graph-edge:focus-visible .react-flow__edge-textwrapper,.react-flow__edge.compact-graph-edge.selected .react-flow__edge-textwrapper{opacity:1}
+.react-flow__edge.compact-graph-edge:hover .react-flow__edge-path,.react-flow__edge.compact-graph-edge:focus-visible .react-flow__edge-path,.react-flow__edge.compact-graph-edge.selected .react-flow__edge-path{stroke-width:2.6!important}
+.plot-open-error{flex-basis:100%;margin:0;font-size:.875rem}
+.axiom-plot-window{background:#f5f7f2;color:#253b2e;margin:0;min-width:280px}
+.plot-workspace{max-width:900px;margin:0 auto;padding:clamp(16px,4vw,36px)}
+.plot-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:18px}
+.plot-heading h1{font-family:'Manrope Variable',sans-serif;font-size:clamp(1.125rem,3.7vw,1.55rem);font-weight:700;line-height:1.35;margin:0;overflow-wrap:anywhere}
+.plot-heading .button{flex:none;color:#2d4a39;background:#fff}
+.plot-source{margin:0 0 10px;color:#52665a;font-size:.9rem}
+.plot-choice{display:flex;align-items:center;gap:10px;margin-bottom:12px;font-size:.9rem;font-weight:600}
+.plot-choice select{min-width:0;max-width:100%;padding:6px 8px;border:1px solid #b8c9bc;border-radius:6px;background:#fff;color:#2d4a39}
+.plot-formula .formula{display:block;margin-bottom:12px;background:#fff;border:1px solid #d9e3d8;border-radius:8px;color:#253b2e}
+.plot-bound{margin:0 0 10px;color:#42594a;font-size:.9rem}
+.axiom-plot{display:block;width:100%;height:auto;min-height:140px;max-height:410px;background:#fff;border:1px solid #d8e3d9;border-radius:10px}
+.plot-frame{fill:#fcfdfb;stroke:#b8c9bc}
+.plot-ticks line{stroke:#dce6de;stroke-width:1}
+.plot-ticks text{fill:#42594a;font-size:12px}
+.plot-axis{fill:#213b2d;font-size:15px;font-weight:650}
+.plot-curve{fill:none;stroke:#16705b;stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round}
+.plot-bound-region{fill:#d4e9dc;fill-opacity:.72}
+.plot-controls{margin-top:14px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,225px),1fr));gap:10px}
+.plot-slider{display:grid;gap:8px;padding:13px 15px;background:#fff;border:1px solid #d8e3d9;border-radius:8px;color:#2d4a39;font-size:.9rem}
+.plot-slider span{display:flex;justify-content:space-between;gap:8px;font-weight:600}
+.plot-slider output{font-variant-numeric:tabular-nums;color:#526b5b}
+.plot-slider input{width:100%;margin:0;accent-color:#16705b}
+.plot-message{margin:12px 0;padding:13px 15px;background:#fff;border:1px solid #d8e3d9;border-radius:8px;color:#42594a;line-height:1.55}
 .node-collapse{margin-left:auto;padding:3px}.node-ref{margin-left:auto}.node-collapse:focus-visible{outline-offset:0}
 .button.danger{color:#a25c4b;border-color:#e2cbc3}.button.danger:hover{background:#fbf1ed;border-color:#c78e7b}
 .node-delete-button{flex:0 0 auto!important;min-width:34px}.graph-editor-footer{flex-wrap:wrap}.graph-editor-footer>.danger{margin-right:auto}

@@ -30,11 +30,13 @@ The **Paper outline** groups results, intermediate results, foundations, argumen
 
 **View in source** highlights and scrolls to the PDF passage. Clicking a passage opens its knowledge directly in the inspector; a selector handles multiple linked nodes, and unlinked passages are identified explicitly. **Back** restores the previous selection, graph view and camera, filters or PDF page within the current session. Full statements, original typesetting, conditions, assessments, provenance and history are expandable. Node/link editing and review controls remain available.
 
+Select a claim, theorem, or equation and click **Visualize**. Axiom can plot scalar equations and bounds from the full statement or a directly linked equation. When multiple expressions are available, choose one in the plot window. Shading marks the region that satisfies an inequality. Move the parameter and range sliders to explore the curve. **Close** returns to the graph. Reopening starts with fresh slider defaults.
+
 ## Edit and collapse a paper graph
 
 Use **Add node** to create a statement in the open paper. Select a node and choose **Edit** to change its canonical statement, type, name or card summary. Source quotations and anchors stay immutable. Editing a pending candidate keeps it pending.
 
-Expanded cards show the node name and a short summary. Use the card's chevron for name-only view, or **Collapse all / Expand all** for the paper. Names, summaries and collapse state survive reload and travel with full backups/JSON exports. If you leave a name or summary blank, Axiom uses a source heading or bounded source excerpt; it does not generate a new interpretation. Generic proofs use a unique explicitly linked proof goal for their default name. Graph drag positions remain session-local.
+Expanded cards show the node name and a short summary. **Collapse all** changes the cards to compact circles with short names below them and gives the connections their own space between rows and columns. Select a circle or its label to see the full name and details. Hover over a link or focus it with the keyboard to see the relationship label. **Expand all** returns to cards, and each node also has its own chevron. Names, summaries and collapse state survive reload and travel with full backups and JSON exports. Default names use the paper’s headings, short source phrases or linked results where available. Axiom uses a source excerpt when it cannot identify a short phrase. Graph drag positions remain session-local.
 
 Click a link on the graph, or **Link details → Edit link** under its connections, to change its endpoints, type or rationale. Endpoints must belong to the same paper; use project maps for cross-paper connections. A reviewed link requires reviewed endpoints. Correcting a link's endpoints/direction/type preserves the original evidence in history and clears it from the corrected link rather than presenting that evidence as support for your change.
 

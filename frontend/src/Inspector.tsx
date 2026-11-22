@@ -5,8 +5,10 @@ import {MathFormula,MathPreview,MathText} from './MathText';
 import {CitedText} from './Citations';
 import SourceTypesetting from './SourceTypesetting';
 import PdfExcerpt from './PdfExcerpt';
+import NodeVisualization from './NodeVisualization';
 import {nodeName,nodeSummary} from './graphPresentation';
 import {connectionGroups,dependency,flowLabel} from './graphNavigation';
+import {canVisualize} from './plotExpression';
 import {humanize,kinds,toKnowledge,type Assessment,type Graph,type GraphEdge,type GraphNode,type Knowledge,type NodePresentation,type Paper,type Passage,type Revision} from './types';
 
 export default function Inspector({node,paper,graph,passages,busy,onClose,onSave,onReview,onSource,onSelect,onReviewEdge,onEditEdge,onDelete,onTrace,linkedNodes=[]}:{
@@ -51,7 +53,7 @@ export default function Inspector({node,paper,graph,passages,busy,onClose,onSave
     <h2 className="inspector-node-name"><CitedText text={nodeName(node,graph)}/></h2>
     <div className="inspector-summary"><span className="summary-caption">{node.summary?.trim()?'Summary':'Statement excerpt'}</span><CitedText text={nodeSummary(node)}/></div>
     {challenged&&<p className="assessment-warning" role="status">An assessment is marked challenged.</p>}
-    {node.type!=='source'&&<><div className="inspector-trace"><button className="button primary" onClick={()=>onTrace('prerequisites')}><GitBranch size={14}/>Prerequisites</button><button className="button" onClick={()=>onTrace('consequences')}><ArrowDownRight size={14}/>Consequences</button></div><section className="inspector-connections" aria-label="Scientific connections">{connections('Prerequisites',incoming)}{connections('Consequences',outgoing)}{other.length>0&&connections('Other connections',other)}</section></>}
+    {node.type!=='source'&&<><div className="inspector-trace"><button className="button primary" onClick={()=>onTrace('prerequisites')}><GitBranch size={14}/>Prerequisites</button><button className="button" onClick={()=>onTrace('consequences')}><ArrowDownRight size={14}/>Consequences</button>{canVisualize(node)&&<NodeVisualization node={node} graph={graph}/>}</div><section className="inspector-connections" aria-label="Scientific connections">{connections('Prerequisites',incoming)}{connections('Consequences',outgoing)}{other.length>0&&connections('Other connections',other)}</section></>}
     {node.anchors[0]&&<button className="button inspector-source-link" onClick={()=>onSource(node.anchors[0].passage_id)}><BookOpen size={15}/>View in source<ArrowUpRight size={13}/></button>}
     <details className="inspector-disclosure" key={`statement-${node.id}`}><summary>Full statement{node.latex?' & equation':''}</summary><div className="full-statement"><CitedText text={node.statement}/></div>{node.latex&&<MathFormula latex={node.latex}/>}<SourceTypesetting node={node} paper={paper} passages={passages} onSource={onSource}/></details>
    </>}
