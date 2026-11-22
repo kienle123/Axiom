@@ -3,12 +3,20 @@ import {Download,CheckCircle2,FileCode2} from 'lucide-react';
 import {api} from './api';
 import {MathText} from './MathText';
 type Plan={id:string;version:number;before:string;after:string;math_count:number};
-type Status={source_error?:string;arxiv_id:string|null;ready:boolean;source:{sha256:string;url:string;unit_count:number;math_count:number}|null;plan:Plan[];report:{applied:{key:string}[];skipped:{key:string;reason:string}[];protected_nodes:number}|null};
-export default function SourceMath({documentId,onChanged}:{documentId:string;onChanged?:()=>Promise<unknown>}){
+type Status={source_error?:string;arxiv_id:string|null;ready:boolean;source:{sha256:string;url:string;unit_count:number;math_count:number}|null;plan:Plan[];report:{applied:{key:string}[];skipped:{key:string;reason:string}[];protected_nodes:number}|null;tex?:{source:{arxiv_id:string;labels:number;uses:number}|null;error:string|null}};
+export default function SourceMath({documentId,onChanged,useTex,onUseTex}:{documentId:string;onChanged?:()=>Promise<unknown>;useTex?:boolean;onUseTex?:(value:boolean)=>void}){
  const [data,setData]=useState<Status|null>(null),[busy,setBusy]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState('');
  async function refresh(){setData(await api<Status>(`/documents/${documentId}/source-math`));}
  useEffect(()=>{let live=true;setData(null);setError('');setNotice('');api<Status>(`/documents/${documentId}/source-math`).then(d=>{if(live)setData(d);}).catch(e=>{if(live)setError(e.message);});return()=>{live=false;};},[documentId]);
  async function download(){setBusy('Downloading source…');setError('');try{await api(`/documents/${documentId}/source-math`,{method:'POST',body:JSON.stringify({allow_download:true})});await refresh();setNotice('Source saved. Future offline extractions will reuse its mathematical notation.');}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy('');}}
+ async function downloadTex(){
+   setBusy('Downloading TeX…');setError('');setNotice('');
+   try{
+     await api(`/documents/${documentId}/source-tex`,{method:'POST',body:JSON.stringify({allow_download:true})});
+     await refresh();
+   }catch(e){setError(e instanceof Error?e.message:String(e));}
+   finally{setBusy('');}
+ }
  async function apply(){if(!data?.source)return;setBusy('Saving formatting…');setError('');try{const result=await api<{formatted:number}>(`/documents/${documentId}/source-math/apply`,{method:'POST',body:JSON.stringify({source_sha256:data.source.sha256,node_ids:data.plan.map(p=>p.id)})});await refresh();await onChanged?.();setNotice(`Formatted ${result.formatted} pending claims with revision history. Originals and review status are preserved.`);}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy('');}}
  return <section className="source-math-panel"><div className="source-math-title"><FileCode2 size={17}/><strong>Recover source mathematics</strong>{data?.ready&&<span className="badge claim">SAVED LOCALLY</span>}</div>
  <p>PDF text can lose fractions, roots and scripts. Version-matched arXiv source supplies structured notation that Axiom can reuse offline.</p>
@@ -21,6 +29,13 @@ export default function SourceMath({documentId,onChanged}:{documentId:string;onC
  {!!data.report?.skipped.length&&<p className="subtle">{data.report.skipped.length} pending nodes have no safe source match or contain unsupported structure. Their extracted text remains available for review.</p>}
  </>}
  {notice&&<p role="status" className="source-math-notice">{notice}</p>}
- <p className="source-math-limit">Source recovery improves notation. It does not check proofs, dependencies or scientific validity.</p>
+ {data?.arxiv_id&&<div className="source-math-limit">
+   <strong>TeX references</strong>
+   {data.tex?.error&&<p role="alert">{data.tex.error}</p>}
+   {data.tex?.source
+     ? <p>{data.tex.source.labels} labeled results · {data.tex.source.uses} explicit reference cues ready for offline extraction.</p>
+     : <><p>Download this arXiv version’s public TeX once to help resolve explicit references locally.</p><button className="button" disabled={!!busy} onClick={()=>void downloadTex()}><Download size={14}/>{busy==='Downloading TeX…'?busy:'Download TeX references'}</button></>}
+   {data.tex?.source&&onUseTex&&<label className="consent"><input type="checkbox" checked={useTex} onChange={event=>onUseTex(event.target.checked)}/><span>Use saved TeX references for this extraction</span></label>}
+ </div>}
  </section>;
 }

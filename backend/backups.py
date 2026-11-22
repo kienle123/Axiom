@@ -70,6 +70,16 @@ def source_files(root, document_ids):
 def check_source_pointers(root, documents):
     for doc_id, pdf_hash in documents.items():
         folder = root / "math-sources" / doc_id
+        tex = folder / "tex-current.json"
+        if tex.exists():
+            record = json.loads(tex.read_text())
+            digest = record.get("sha256", "")
+            if not re.fullmatch("[a-f0-9]{64}", digest):
+                raise ValueError("Invalid TeX source pointer in the workspace.")
+            if record.get("pdf_sha256") != pdf_hash:
+                raise ValueError("TeX source belongs to a different PDF.")
+            if file_hash(folder / (digest + ".tex-source")) != digest:
+                raise ValueError("TeX source checksum failed.")
         pointer = folder / "current.json"
         if not pointer.exists():
             continue

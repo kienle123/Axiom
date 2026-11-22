@@ -1,6 +1,17 @@
 import type {Graph, GraphEdge, GraphNode, Passage} from './types';
 
 export type GraphMode = 'overview' | 'all' | 'prerequisites' | 'consequences' | 'neighborhood';
+
+/** Show the newest machine proposals alongside reviewed records and saved user work. */
+export function graphForRun(graph:Graph, runId:string|null|undefined):Graph {
+  const inRun=(item:{run_id?:string|null;retained?:boolean})=>item.retained||runId===null||(runId!==undefined&&item.run_id===runId);
+  const nodes=graph.nodes.filter(node=>!node.candidate||inRun(node));
+  const ids=new Set(nodes.map(node=>node.id));
+  const edges=graph.edges.filter(edge=>ids.has(edge.source)&&ids.has(edge.target)&&
+    (!edge.candidate||edge.structural||edge.human_authored||inRun(edge)));
+  return {nodes,edges};
+}
+
 const backward = new Set(['requires','derived_from','proved_by','tested_by','measured_by','uses_method']);
 /** Stored edges keep their meaning. Only this presentation projection flows input → result. */
 export function dependency(edge:GraphEdge):{input:string;result:string}|null {

@@ -11,10 +11,12 @@ export interface Knowledge {
 }
 export interface GraphNode extends Knowledge {
   id: string; document_id: string | null; version: number; candidate: boolean;
+  run_id?: string | null;
+  retained?: boolean;
   review_status: 'pending' | 'accepted'; created_at: string;
   name?:string; summary?:string; collapsed?:boolean; graph_version?:number;
 }
-export interface GraphEdge {id: string; source: string; target: string; type: string; rationale: string; candidate?: boolean; structural?: boolean; version?: number; graph_version?:number; document_id?:string|null; human_authored?:boolean; anchors?: {passage_id:string;quote:string}[]}
+export interface GraphEdge {id: string; source: string; target: string; type: string; rationale: string; candidate?: boolean; structural?: boolean; version?: number; graph_version?:number; document_id?:string|null; run_id?:string|null; retained?:boolean; human_authored?:boolean; anchors?: {passage_id:string;quote:string}[]}
 export interface NodePresentation {name?:string;summary?:string;collapsed?:boolean;expected_graph_version:number}
 export interface Paper {
   id: string; title: string; authors: string; pages: number; filename: string;
@@ -24,7 +26,7 @@ export interface Paper {
 }
 export interface Passage {id: string; page: number; bbox: [number, number, number, number]; text: string}
 export interface Graph {nodes: GraphNode[]; edges: GraphEdge[]}
-export interface Run {id: string; mode: string; status: string; error?: string; config: {coverage: string; passage_count: number; total_passages: number; model: string;paper_kind?:string;relationship_count?:number}; output: string | null}
+export interface Run {id: string; mode: string; status: string; created_at: string; error?: string; config: {coverage: string; passage_count: number; total_passages: number; model: string;paper_kind?:string;relationship_count?:number;use_tex_references?:boolean;source_tex?:{edges_added?:number;references_considered?:number;skipped?:Record<string,number>;error?:string}}; output: string | null}
 export interface Revision {id: string; action: string; version: number; note: string; created_at: string; before: Knowledge | null; after: Knowledge}
 
 export interface Project {id: string; name: string; description: string; version: number; document_ids: string[]}

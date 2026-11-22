@@ -4,13 +4,14 @@ import hashlib
 import re
 from .models import Anchor
 
-CHUNK_VERSION='structural-chunks-v3'
+CHUNK_VERSION='structural-chunks-v4'
 LABEL=r'(?:\d+(?:\.\d+)*[a-z]?|[A-Z](?:\.\d+)*)'
-MATH={'theorem','lemma','proposition','corollary'}
+MATH={'theorem','lemma','proposition','corollary','claim'}
 # Definitions require a source heading boundary, never just an inline citation.
-HEADING=re.compile(r'(?:^|(?<=[.!?])\s+)(?P<role>Theorem|Lemma|Proposition|Corollary|Conjecture|Definition|Assumption|Proof|Derivation|Experiment|Equation)\b(?:\s+(?:of|for)\s+(?P<goal_kind>Theorem|Lemma|Proposition|Corollary)\s*)?(?:\s*\(?(?P<label>'+LABEL+r')\)?)?',re.M)
-SECTION=re.compile(r'^(?P<number>\d+(?:\.\d+)*|[A-Z])\s+(?P<title>[A-Z][A-Za-z][^=≤≥]{3,95})$')
-QED=re.compile(r'■|□|\bQED\b|\bQ\.E\.D\.\b')
+HEADING=re.compile(r'(?:^|(?<=[.!?])\s+)(?P<role>Theorem|Lemma|Proposition|Corollary|Claim|Conjecture|Definition|Assumption|Proof|Derivation|Experiment|Equation)\b(?:\s+(?:of|for)\s+(?P<goal_kind>Theorem|Lemma|Proposition|Corollary|Claim)\s*)?(?:\s*\(?(?P<label>'+LABEL+r')\)?)?',re.M)
+SECTION=re.compile(r'^(?:Appendix\s+(?=[A-Z]\b))?(?P<number>\d+(?:\.\d+)*|[A-Z](?:\.\d+)*)\s+(?P<title>[A-Z][A-Za-z][^=≤≥]{3,95})$')
+QED=re.compile(r'■|□|∎|\bQED\b|\bQ\.E\.D\.\b')
+REFERENCE_ENTRY=re.compile(r'^\[(?:\d+|[A-Z][\w+.-]*\d{2}[a-z]?)\]\s+[A-Z].{10,}\b(?:19|20)\d{2}\b')
 
 @dataclass
 class Unit:
@@ -40,12 +41,11 @@ class Unit:
     def record(self):return {**asdict(self),'text':self.text,'page':self.page}
 
 def structural_units(passages):
-    units=[];current=None;last_math=None;section='';scope='main';diagnostics=[]
+    units=[];current=None;section='';scope='main';diagnostics=[]
     def flush():
-        nonlocal current,last_math
+        nonlocal current
         if current and current.parts:
             units.append(current)
-            if current.role in MATH:last_math=current
         current=None
     def begin(role,label='',goal=None,goal_kind=None):
         nonlocal current
@@ -61,12 +61,15 @@ def structural_units(passages):
     for ordinal,original in enumerate(passages):
         p={**original,'_ordinal':ordinal};text=p['text']
         if not text.strip() or text.strip().isdigit():continue
+        if (scope!='bibliography' and ordinal+1<len(passages) and REFERENCE_ENTRY.match(text)
+                and REFERENCE_ENTRY.match(passages[ordinal+1]['text'])):
+            flush();scope='bibliography';section='References'
         heading=SECTION.fullmatch(text.strip())
         if len(text)<110 and (heading or text.strip().lower() in ('references','bibliography','abstract','conclusion','conclusions','appendix','supplementary information')):
-            flush();last_math=None;section=text.strip()
+            flush();section=text.strip()
             if re.match(r'(?i)^(references|bibliography)$',section):scope='bibliography'
             elif re.match(r'(?i)^(appendix|supplementary)',section) or (heading and heading['number'][0].isalpha()):scope=heading['number'][0] if heading else 'appendix'
-            elif heading:scope='main'
+            elif heading and scope not in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ':scope='main'
             begin('section');append(p,0,len(text));flush();continue
         if scope=='bibliography':
             begin('bibliography');append(p,0,len(text));flush();continue
@@ -77,6 +80,7 @@ def structural_units(passages):
             role=m['role'].lower();label=m['label'];tail=text[m.end():]
             if role not in ('proof','derivation','experiment'):
                 if not label or not re.match(r'\s*(?:[.:—]|\(|(?:Let|For|Suppose|If|Assume|Every|There|The|Denote|With)\b)',tail):continue
+                if m.start() and not tail.strip(' .:—'):continue
             elif not re.match(r'\s*(?:[.:—]|$)',tail):continue
             matches.append(m)
         cursor=0
@@ -84,9 +88,8 @@ def structural_units(passages):
             if m.start()>cursor:append(p,cursor,m.start())
             role=m['role'].lower();label=m['label'] or ''
             goal=label if m['goal_kind'] else None;goal_kind=m['goal_kind'].lower() if m['goal_kind'] else None
-            if role=='proof' and goal is None:
-                flush()
-                if last_math:goal=last_math.label;goal_kind=last_math.role
+            if role=='proof' and goal is None and current and current.role in MATH:
+                goal=current.label;goal_kind=current.role
             begin(role,'' if role=='proof' else label,goal,goal_kind)
             cursor=m.start()
             # Next source boundary is handled by the following match.

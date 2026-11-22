@@ -24,7 +24,11 @@ Claim text supports inline math with `$...$` or `\(...\)` and display math with 
 
 ## Navigate a paper
 
-The **Paper outline** groups results, intermediate results, foundations, arguments and experiments. Select an entry to open its connected neighborhood. **Overview** shows a bounded selection of results and direct arguments; **All nodes** opens the full graph, with a show-all control for papers over 100 nodes. The outline always includes every node, and search includes custom names and summaries.
+The **Paper outline** groups results, intermediate results, foundations, arguments and experiments. Select an entry to open its connected neighborhood. **Overview** shows a bounded selection of results and direct arguments. **All nodes** opens the full current view, with a show-all control for papers over 100 nodes. Search includes custom names and summaries.
+
+Each paper shows the newest successful extraction alongside reviewed nodes and saved edits. A successful replacement discards untouched earlier proposals and their raw extraction snapshots. A failed extraction leaves the current graph available. Review history and the source passages used by saved records stay with those records.
+
+New extractions reuse a reviewed node or saved draft when its original proposal and source evidence match. Wording and typesetting corrections carry forward, and newly proposed links use the saved node. Changes to assumptions, conditions or other scientific fields retain the distinct versions. Results that share a number can still refer to different statements in different parts of a paper.
 
 **Knowledge details** leads with a name, a summary or labeled source excerpt, and clickable connections. **Prerequisites** and **Consequences** trace recorded dependencies across multiple steps, including unreviewed links; unrelated and contradictory statements are listed separately. Dependency arrows run from inputs to results, while stored relations such as `theorem proved_by proof` retain their original meaning. Dashed links remain unreviewed, not verified evidence. Traces are not restricted by the overview limit.
 
@@ -64,6 +68,10 @@ Edges record explicit direction: `theorem proved_by proof`, `proof requires lemm
 
 The graph prioritizes scientific connections and hides paper provenance links initially; **Show source links** restores them. Dependency columns place inputs, reasoning and conclusions in context. Older sentence-only runs do not gain invented links: run a new extraction to propose structure, then review duplicates and relationships. Offline mode scans all parsed passages for explicit labels and textual cues, with a 200-node / 600-edge cap and an additional 12-sentence generic-claim limit. Model mode retains a 40-node / 100-edge limit and receives a bounded selection that prioritizes later proof/derivation sections. Neither mode checks proof correctness or guarantees complete dependency extraction.
 
+Offline extraction links matching theorem restatements to their proof, even when the proof is elsewhere in the paper. When the authors give a proof location and restate the same result there, Axiom can link to the opening argument in that section. It also links explicitly named results to a joint derivation when the authors say which inputs they combine. Inspect the edge's source passages to check each match.
+
+When an author points to a calculations section without listing the complete chain, Axiom can propose links from there using matching named topics, an unambiguous match between numbered results, and proof inputs found in separate passages. These links are marked as inferred in their rationale and cite the passages used. Check the parameter choices and assumptions when reviewing them.
+
 ## Reusable source mathematics
 
 For a PDF containing a unique **versioned arXiv ID**, open **Extract knowledge → Offline suggestions** or **Analysis & gaps**, then use **Recover source mathematics → Download original math**. This explicitly requests the matching public arXiv HTML once; your PDF is not uploaded. Axiom reads its structured statements and presentation MathML, converts supported notation into KaTeX-compatible math, and saves a snapshot under `<data-dir>/math-sources/<document-id>/`. A matching numbered statement or proof goal and source-language overlap are required. Ambiguous matches, unsupported structures and overly long statements remain unchanged.
@@ -71,6 +79,12 @@ For a PDF containing a unique **versioned arXiv ID**, open **Extract knowledge �
 After import, **new offline extractions automatically reuse the saved notation without a download**. You can preview and format existing untouched pending claims; saving keeps them pending and creates revision history. Accepted claims, prior edits, original quotations, anchors, assessments and scientific relationships are preserved. This replaces the earlier paper-specific manual transcription approach for supported source-backed papers. A PDF alone still does not supply recoverable LaTeX for every expression; missing/unversioned arXiv sources and unsupported math require source review or another recovery method.
 
 Source snapshots are durable evidence, separate from the disposable analysis cache. Full data-directory backups and workspace migration retain them; JSON exports omit the snapshot files and include a notice. The original PDF and **Read original typesetting** remain available. Source HTML can also contain conversion mistakes, so syntax success and source matching do not establish mathematical correctness.
+
+### Use TeX references in offline extraction
+
+For a paper with a unique versioned arXiv ID, choose **Extract knowledge → Offline suggestions → Download TeX references**. Axiom downloads the public source once, binds it to that PDF, and saves it alongside any HTML snapshot. It reads supported TeX environments, labels, and simple reference commands as text. Raw TeX is never compiled.
+
+Run **Propose knowledge** with **Use saved TeX references for this extraction** checked. Axiom adds pending dependency links when it can uniquely match the referenced result and explicit use to the PDF. It reports the number added and records the reasons for withheld links in the current run export. Equation-only labels, implicit dependencies, and complex macros are outside this pass. Uncheck the option for a PDF-only dependency run with the same paper settings.
 
 ## Export and backup
 

@@ -62,12 +62,14 @@ class Provider(Protocol):
 
 class OfflineProvider:
     """Local structural chunks, scoped references and grammatical rules."""
-    def __init__(self,paper_kind="auto",cache=None,math_source=None):
+    def __init__(self,paper_kind="auto",cache=None,math_source=None,tex_source=None):
         self.paper_kind=paper_kind
         self.cache=cache
         self.analysis=None
         self.cache_info=None
         self.math_source=math_source
+        self.tex_source=tex_source
+        self.tex_report=None
     def extract(self,passages):
         from .offline_pipeline import analyze,fingerprint
         key=fingerprint(passages,self.paper_kind)
@@ -77,6 +79,9 @@ class OfflineProvider:
             self.analysis=analyze(passages,self.paper_kind)
             self.cache_info={"hit":False,"key":key}
         result=Extraction.model_validate(self.analysis['extraction'])
+        if self.tex_source:
+            from .source_tex import add_tex_edges
+            result,self.tex_report=add_tex_edges(result,self.tex_source)
         if self.math_source:
             import copy
             from .source_math import enrich_extraction

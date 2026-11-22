@@ -149,6 +149,7 @@ class ExtractionRequest(StrictModel):
     paper_kind: Literal["auto", "proof", "derivation", "experimental", "mixed"] = "auto"
     mode: Literal["offline", "model"] = "offline"
     allow_transmission: bool = False
+    use_tex_references: bool = True
 
 class EdgeInput(StrictModel):
     source: str

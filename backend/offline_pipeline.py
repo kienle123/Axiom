@@ -3,14 +3,17 @@ import hashlib
 import json
 import re
 import time
-from .chunking import structural_units,retrieval_chunks,Unit,MATH,LABEL,CHUNK_VERSION
+from .chunking import structural_units,retrieval_chunks,Unit,MATH,LABEL,CHUNK_VERSION,SECTION
 from .local_nlp import sentences,identity
 from .models import Anchor,ExtractedNode,ExtractedEdge,Extraction,NodeType
+from .proof_links import calculation_cases,calculation_pointers,match_calculation_results,proof_locations,result_copies,statement_parts,syntheses
 
-PIPELINE_VERSION='cpu-structure-v6'
-REFERENCE=re.compile(r'\b(?P<kind>Theorems?|Lemmas?|Propositions?|Corollar(?:y|ies)|Definitions?|Assumptions?|Equations?|Eqns?\.|Eqs?\.)\s*\(?(?P<label>'+LABEL+r')\)?(?=\s|[.,;:)]|$)',re.I)
-PREVIOUS=re.compile(r'\b(?:the\s+)?(?:previous|preceding)\s+(lemma|theorem|proposition|corollary)\b',re.I)
+PIPELINE_VERSION='cpu-structure-v8'
+REFERENCE=re.compile(r'\b(?P<kind>Theorems?|Lemmas?|Propositions?|Corollar(?:y|ies)|Claims?|Definitions?|Assumptions?|Equations?|Eqns?\.|Eqs?\.)\s*\(?(?P<label>'+LABEL+r')\)?(?=\s|[.,;:)]|$)',re.I)
+PREVIOUS=re.compile(r'\b(?:the\s+)?(?:previous|preceding)\s+(lemma|theorem|proposition|corollary|claim)\b',re.I)
 CUE=re.compile(r'\b(?:by|using|use|uses|used|applying|apply|combine|combining|from|require|requires|invoking|invoke|proved?|proven|follows?|utilizing)\b',re.I)
+PROOF_INPUT=re.compile(r'(?:^|(?<=[.!?])\s+|\bwe\s+)(?:use|apply|invoke)\s+(?:the\s+)?$',re.I)
+RESULT_VERB=re.compile(r'\s+(?:bound|imply|establish|guarantee|give|yield)s?\b',re.I)
 KINDS={'definition':'concept','equation':'mathematical_relation','conjecture':'hypothesis'}
 
 def fingerprint(passages,profile):
@@ -32,6 +35,15 @@ def references(text):
         if re.match(r'\s*(?:of|from|in)\s+(?:\[|Ref\b|[A-Z][a-z]+\s+et\b)',text[end:]):external=True
         for label in labels:output.append({'kind':canonical_kind(match['kind']),'label':label.lower(),'start':match.start(),'end':end,'external':external})
     return output
+
+def proof_subjects(text,refs):
+    """Identify a leading group of numbered results acting as premises."""
+    end=0;subjects=[]
+    for ref in refs:
+        if ref['external'] or (ref['end']!=end and not re.fullmatch(r'\s*(?:,?\s*and\s+|,\s*)?',text[end:ref['start']],re.I)):
+            break
+        subjects.append(ref);end=ref['end']
+    return subjects if subjects and RESULT_VERB.match(text[end:]) else []
 
 def dependency_cycles(nodes,edges):
     # Only reasoning directions: an experiment's paired supports/tested_by edges
@@ -55,6 +67,7 @@ def dependency_cycles(nodes,edges):
 def analyze(passages,profile='auto'):
     started=time.perf_counter();units,diagnostics=structural_units(passages);chunks=retrieval_chunks(units)
     unit_by_id={u.id:u for u in units};unit_index={u.id:i for i,u in enumerate(units)}
+    copies,canonical=result_copies(units)
     parsed=sentences([c['text'] for c in chunks if c['role'] not in ('bibliography','section')])
     nlp={};j=0
     for chunk in chunks:
@@ -94,15 +107,17 @@ def analyze(passages,profile='auto'):
         if conditions and unit.role in MATH|{'conjecture'}:diagnostic('conditional_statement','This statement has explicit conditions; those conditions are retained but may not be linked to separate assumption/hypothesis nodes.',unit,evidence[:1])
         if truncated:diagnostic('truncated_node','The displayed node is an excerpt of a longer source unit.',unit,evidence[:1])
         return node
-    def edge(source,target,kind,unit,anchors,rule):
+    def edge(source,target,kind,unit,anchors,rule,*,inferred=False):
         if not source or not target or source.key==target.key:return
         token=(source.key,target.key,kind)
         if token in seen_edges:return
         if len(edges)>=600:diagnostic('edge_cap','The 600-relationship proposal cap was reached.',unit,anchors);return
+        qualifier=' Review the match and parameter conditions.' if inferred else ' This records an explicit source cue, not checked entailment.'
         edges.append(ExtractedEdge(source_key=source.key,target_key=target.key,type=kind,
-            rationale=f'{rule}. This records an explicit source cue, not checked entailment.',anchors=[a.model_copy(deep=True) for a in anchors[:20]]))
+            rationale=rule+'.'+qualifier,anchors=[a.model_copy(deep=True) for a in anchors[:20]]))
         seen_edges.add(token)
     def target_node(unit):
+        unit=unit_by_id[canonical.get(unit.id,unit.id)]
         if unit.id not in node_by_unit:
             node_by_unit[unit.id]=add_node(KINDS.get(unit.role,unit.role),unit,notes='Explicitly referenced source object; equation-label recovery remains heuristic.')
         return node_by_unit.get(unit.id)
@@ -110,11 +125,23 @@ def analyze(passages,profile='auto'):
         candidates=definitions.get((kind,label.lower()),[])
         same=[u for u in candidates if u.scope==source.scope]
         if same:candidates=same
-        if len(candidates)==1:return candidates[0],None
+        candidates=list(dict.fromkeys(canonical.get(u.id,u.id) for u in candidates))
+        if len(candidates)==1:return unit_by_id[candidates[0]],None
         return None,'ambiguous_reference' if candidates else 'unresolved_reference'
+    def resolve_list(text,source):
+        refs=references(text)
+        if not refs or any(ref['external'] for ref in refs):return []
+        targets=[resolve(ref['kind'],ref['label'],source)[0] for ref in refs]
+        return list(dict.fromkeys(target.id if target else None for target in targets))
     for unit in units:
-        if unit.role in (*MATH,'definition','assumption','conjecture','proof','derivation','experiment'):
-            node=add_node(KINDS.get(unit.role,unit.role),unit,notes='Role follows an explicit source heading.')
+        if unit.role in (*MATH,'definition','assumption','conjecture','proof','derivation','experiment') and canonical.get(unit.id,unit.id)==unit.id:
+            notes='Role follows an explicit source heading.'
+            text=None;anchors=None
+            if unit.id in copies:
+                text=' '.join(p['quote'] for p in statement_parts(unit))
+                anchors=unit.anchors(end=len(text))+[copy.anchors()[0] for copy in copies[unit.id][1:]]
+                notes+=' Matching restatements are linked as additional source passages.'
+            node=add_node(KINDS.get(unit.role,unit.role),unit,text=text,anchors=anchors,notes=notes)
             if node:node_by_unit[unit.id]=node
         if unit.label:definitions.setdefault((unit.role,unit.label.lower()),[]).append(unit)
     # A proof's stated goal is not one of its premises.
@@ -124,11 +151,37 @@ def analyze(passages,profile='auto'):
         if problem:diagnostic(problem,f'Proof goal {unit.goal_kind} {unit.goal} could not be resolved uniquely.',unit);continue
         goals[unit.id]=goal.id
         edge(node_by_unit.get(goal.id),node_by_unit.get(unit.id),'proved_by',unit,unit.anchors()[:2],'Proof heading or adjacent mathematical statement identifies the proof goal')
+    # Some authors give the proof as section prose following a restatement.
+    proved=set(goals.values())
+    for key,repeat,number,heading,locator,arguments in proof_locations(passages,units,copies):
+        if key in proved or key not in node_by_unit:continue
+        goal=unit_by_id[key]
+        title=f'Proof of {goal.role.title()} {goal.label} in Section {number}'
+        excerpt=' '.join(a.quote for a in arguments)
+        evidence=arguments+[heading,locator,repeat.anchors()[0]]
+        proof=add_node('proof',repeat,text=f'{title}. {excerpt}',anchors=evidence,suffix='section-proof',
+            notes='The paper identifies this section as the proof. This node shows the opening argument; follow the source to read the section.')
+        edge(node_by_unit[key],proof,'proved_by',repeat,[locator,heading,arguments[0]],
+            'The paper explicitly locates the proof in this section, which restates the same result and begins its argument')
+        if proof:proved.add(key)
+    for unit,offset,text,anchors,premises,conclusions in syntheses(units):
+        inputs,outputs=resolve_list(premises,unit),resolve_list(conclusions,unit)
+        if not inputs or not outputs or any(key not in node_by_unit for key in inputs+outputs):continue
+        if set(inputs)&set(outputs):continue
+        step=add_node('derivation',unit,text=text,anchors=anchors,suffix=f'synthesis-{offset}',
+            notes='The authors state that these results are combined or specialized jointly.')
+        for source in inputs:
+            edge(step,node_by_unit[source],'requires',unit,anchors,'Explicit input of the joint derivation')
+        for output in outputs:
+            edge(node_by_unit[output],step,'derived_from',unit,anchors,'The paper names this result as a conclusion of the joint derivation')
     # Reference evidence is evaluated sentence by sentence, not with a cue anywhere in a long proof.
     for unit in units:
         if unit.role in ('section','bibliography'):continue
+        if canonical.get(unit.id,unit.id)!=unit.id:continue
+        statement_end=len(' '.join(p['quote'] for p in statement_parts(unit))) if unit.id in copies else None
         if len(unit.text)>2400:diagnostic('split_unit','This source unit spans bounded parsing chunks. A sentence or dependency crossing a chunk boundary can be missed.',unit)
         for sentence in nlp.get(unit.id,[]):
+            if statement_end is not None and sentence['end']>statement_end:continue
             text=sentence['text'];refs=references(text);prev=list(PREVIOUS.finditer(text))
             if unit.role in ('proof','derivation') and re.search(r"\b(?:[A-Z][\w–-]+[’']s|[A-Z][\w–-]+[–-][A-Z][\w–-]+|interlacing|Chernoff)\s+(?:theorem|bound|inequality)\b",text):
                 diagnostic('named_result','A named or unnumbered result was mentioned. Name aliases are not resolved to numbered local results; a dependency may be missing.',unit,unit.anchors(sentence['start'],sentence['end']),excerpt=text)
@@ -138,7 +191,9 @@ def analyze(passages,profile='auto'):
             if sentence['negated'] or sentence['future'] or sentence['contrast']:
                 diagnostic('blocked_relation','Negation, proposed future work, comparison or see-also language prevents an automatic dependency.',unit,anchors,excerpt=text);continue
             # Numbered result mention alone is not evidence of a dependency.
-            if not CUE.search(text) and not re.search(r'conditions.{0,60}(?:Theorem|Lemma)',text,re.I):
+            reasoning=unit.role in ('proof','derivation')
+            subjects=proof_subjects(text,refs) if reasoning else []
+            if not CUE.search(text) and not subjects and not re.search(r'conditions.{0,60}(?:Theorem|Lemma)',text,re.I):
                 diagnostic('mention_only','A result is mentioned without an explicit dependency cue.',unit,anchors,excerpt=text);continue
             targets=[];problems=False
             for ref in refs:
@@ -149,6 +204,7 @@ def analyze(passages,profile='auto'):
                 prefix=text[max(0,ref['start']-100):ref['start']]
                 suffix=text[ref['end']:]
                 explicit=bool(re.search(r'(?:by|using|applying|from|utilizing|invoking)\s+(?:the\s+)?(?:(?:result|bound|proof|conclusion|conditions|analysis)\s+(?:of|in|from)\s+)?$',prefix,re.I)
+                    or (reasoning and (ref in subjects or PROOF_INPUT.search(prefix)))
                     or re.match(r'\s*(?:shows?|implies?|gives?|establishes?|guarantees?)\b',suffix,re.I)
                     or (re.match(r'^\s*In\s*$',prefix,re.I) and re.match(r'\s*,\s*we\s+(?:have\s+)?proved',suffix,re.I))
                     or re.search(r'conditions.{0,70}(?:bound|result).{0,20}of\s*$',prefix,re.I)
@@ -166,7 +222,7 @@ def analyze(passages,profile='auto'):
                 prefix=text[max(0,match.start()-80):match.start()]
                 if not re.search(r'(?:by|using|applying|from|utilizing|invoking|computed in)\s+(?:the\s+)?(?:(?:results?|bound|proof|analysis)\s+(?:of|in|from)\s+)?$',prefix,re.I):
                     diagnostic('context_reference','A relative reference lacks a local dependency cue.',unit,anchors,excerpt=text);continue
-                candidates=[u for u in units[:unit_index[unit.id]] if u.role==match[1].lower() and u.scope==unit.scope and u.id!=goals.get(unit.id)]
+                candidates=[u for u in units[:unit_index[unit.id]] if u.role==match[1].lower() and u.scope==unit.scope and canonical.get(u.id,u.id)!=goals.get(unit.id)]
                 if candidates:
                     target=candidates[-1]
                     # Avoid crossing a top-level section when resolving relative references.
@@ -189,6 +245,61 @@ def analyze(passages,profile='auto'):
                 step=add_node('derivation',unit,text=text,anchors=anchors,suffix=f'joint-{sentence["start"]}',notes='Joint premise set; no single input is asserted sufficient.')
                 for target in targets:edge(step,target_node(target),'requires',unit,anchors,'Explicit co-premise in a joint derivation')
                 edge(source,step,'derived_from',unit,anchors,'Conclusion uses the linked premises jointly')
+    has_argument={e.source_key for e in edges if e.type in ('proved_by','derived_from')}
+    proof_links={}
+    reasoning={}
+    proof_inputs={}
+    for e in edges:
+        if e.type in ('requires','proved_by','derived_from'):
+            reasoning.setdefault(e.source_key,set()).add(e.target_key)
+        if e.type=='proved_by':
+            proof_links.setdefault(e.source_key,[]).append(e)
+        if e.type=='requires':
+            proof_inputs.setdefault(e.source_key,{})[e.target_key]=e
+    def reaches_output(start,output_keys):
+        stack=[start];visited=set()
+        while stack:
+            key=stack.pop()
+            if key in output_keys:return True
+            if key in visited:continue
+            visited.add(key);stack.extend(reasoning.get(key,()))
+        return False
+    sections=[(section, match['number'].lower()) for section in units if section.role=='section'
+              and (match:=SECTION.fullmatch(section.text))]
+    calculation_candidates=[]
+    sections_by_conclusion={}
+    for unit,ordinal,labels,number,pointer in calculation_pointers(units):
+        keys=resolve_list(labels,unit)
+        if not 2 <= len(keys) <= 4 or any(key not in node_by_unit for key in keys):continue
+        for key in keys:sections_by_conclusion.setdefault(key,set()).add(number)
+        calculation_candidates.append((unit,ordinal,keys,number,pointer))
+    for unit,ordinal,keys,number,pointer in calculation_candidates:
+        if any(len(sections_by_conclusion[key])!=1 for key in keys):continue
+        output_keys={node_by_unit[key].key for key in keys}
+        if output_keys&has_argument:continue
+        candidates=[section for section,tag in sections if tag==number and section.parts[0]['ordinal']>ordinal]
+        if len(candidates)!=1:continue
+        section=candidates[0]
+        results=[u for u in units if u.role in MATH and u.section==section.text and u.id in node_by_unit
+                 and len(proof_links.get(node_by_unit[u.id].key,()))==1]
+        matched=match_calculation_results([unit_by_id[key] for key in keys],results)
+        if not matched:continue
+        result_keys=[node_by_unit[result.id].key for result in matched]
+        proofs=[proof_links[key][0] for key in result_keys]
+        premises=[proof_inputs.get(proof.target_key,{}) for proof in proofs]
+        shared=set.intersection(*(set(inputs) for inputs in premises))
+        if not shared or any(reaches_output(key,output_keys) for key in result_keys):continue
+        shared_input=min(shared)
+        for key,result,proof,inputs in zip(keys,matched,proofs,premises):
+            conclusion=unit_by_id[key]
+            anchors=[pointer,section.anchors()[0],conclusion.anchors()[0],result.anchors()[0],
+                     proof.anchors[0],inputs[shared_input].anchors[0],
+                     *calculation_cases(conclusion)[:4],*calculation_cases(result)[:4]]
+            edge(node_by_unit[key],node_by_unit[result.id],'derived_from',unit,anchors,
+                 'Inferred across passages from the calculation pointer, matching named topics and case counts, and independently located proof inputs',
+                 inferred=True)
+            reasoning.setdefault(node_by_unit[key].key,set()).add(node_by_unit[result.id].key)
+        has_argument.update(output_keys)
     # Local grammatical rules for explicit derivation and procedure/result sentences.
     candidates=[]
     for unit in units:

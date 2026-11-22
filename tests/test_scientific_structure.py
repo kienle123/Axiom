@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from backend.extraction import OfflineProvider, extraction_input, validate_provenance
+from backend.extraction_duplicates import reconcile_latest_proposals
 from backend.main import create_app
 from backend.models import Extraction, Knowledge, NodeType
 
@@ -48,6 +49,111 @@ def proposed(client,texts=PROOF):
     return doc,client.get('/api/graph').json(),response.json()
 
 def knowledge(node):return {k:node[k] for k in Knowledge.model_fields}
+
+
+def test_reextraction_reuses_reviewed_node_and_preserves_new_proof_link(api):
+    doc,graph,_=proposed(api)
+    theorem=next(node for node in graph['nodes'] if node['type']=='theorem')
+    uri=f'/api/proposals/{theorem["id"]}/review'
+    assert api.post(uri,json={'action':'accept','expected_version':1}).status_code==200
+    reviewed=next(node for node in api.get('/api/graph').json()['nodes'] if node['id']==theorem['id'])
+    response=api.post(f'/api/documents/{doc["id"]}/extract',json={})
+    assert response.status_code==200,response.text
+    last=response.json()
+    assert last['reused_nodes']==1 and last['count']==2
+    current=api.get('/api/graph').json()
+    assert [node for node in current['nodes'] if node['type']=='theorem']==[reviewed]
+    proof=next(edge for edge in current['edges'] if edge['type']=='proved_by' and edge.get('run_id')==last['id'])
+    original_proof=next(edge for edge in graph['edges'] if edge['type']=='proved_by')
+    assert proof['source']==theorem['id'] and proof['anchors']==original_proof['anchors']
+    assert api.post(f'/api/proposals/{proof["target"]}/review',json={'action':'accept','expected_version':1}).status_code==200
+    assert api.post(f'/api/proposals/{proof["id"]}/review',json={'action':'accept','expected_version':1}).status_code==200
+
+
+@pytest.mark.parametrize('scope_changed',[False,True])
+def test_reextraction_uses_original_proposal_to_identify_a_saved_rewording(api,scope_changed):
+    doc,graph,_=proposed(api)
+    theorem=next(node for node in graph['nodes'] if node['type']=='theorem')
+    edit=knowledge(theorem)
+    edit['statement']='Theorem 2. A real square plus one is always positive.'
+    if scope_changed:
+        edit['conditions']='Applies only to the specified compact interval.'
+    response=api.patch(f'/api/nodes/{theorem["id"]}',json={'expected_version':1,'knowledge':edit})
+    assert response.status_code==200,response.text
+    response=api.post(f'/api/documents/{doc["id"]}/extract',json={})
+    assert response.status_code==200,response.text
+    latest=response.json()
+    current=api.get('/api/graph').json()
+    theorems=[node for node in current['nodes'] if node['type']=='theorem']
+    assert len(theorems)==(2 if scope_changed else 1)
+    saved=next(node for node in theorems if node['id']==theorem['id'])
+    assert saved['retained'] and saved['statement']==edit['statement'] and saved['anchors']==theorem['anchors']
+    link=next(edge for edge in current['edges'] if edge['type']=='proved_by' and edge.get('run_id')==latest['id'])
+    assert (link['source']==theorem['id']) is not scope_changed
+    assert latest['reused_nodes']==(0 if scope_changed else 1)
+
+
+def test_reconcile_existing_proposals_keeps_edits_and_reconnects_evidence(api,monkeypatch):
+    monkeypatch.setattr('backend.main.discard_superseded_extractions',lambda *args:None)
+    doc,original,_=proposed(api)
+    last=api.post(f'/api/documents/{doc["id"]}/extract',json={}).json()['id']
+    current=api.get('/api/graph').json()
+    theorem=next(node for node in original['nodes'] if node['type']=='theorem')
+    lemma=next(node for node in original['nodes'] if node['type']=='lemma')
+    corrected=knowledge(theorem);corrected['statement']='Theorem 2. Adding one to any real square gives a positive number.'
+    assert api.post(f'/api/proposals/{theorem["id"]}/review',
+                    json={'action':'accept','expected_version':1,'knowledge':corrected}).status_code==200
+    assert api.post(f'/api/proposals/{lemma["id"]}/review',json={'action':'accept','expected_version':1}).status_code==200
+    recent={node['type']:node for node in current['nodes'] if node.get('run_id')==last}
+    edit=knowledge(recent['lemma']);edit['conditions']='Only on the compact interval.'
+    assert api.patch(f'/api/nodes/{recent["lemma"]["id"]}',json={'expected_version':1,'knowledge':edit}).status_code==200
+    link=next(edge for edge in current['edges'] if edge.get('run_id')==last and edge['type']=='proved_by')
+    with api.app.state.store.connect() as db:
+        db.execute('BEGIN IMMEDIATE')
+        report=reconcile_latest_proposals(db,apply=True)
+        assert report=={'nodes':1,'reconnected_links':1,'redundant_links':0,'papers':1}
+        assert reconcile_latest_proposals(db)['nodes']==0
+        assert db.execute('SELECT status FROM proposals WHERE id=?',(recent['theorem']['id'],)).fetchone()[0]=='pending'
+    repaired=api.get('/api/graph').json()
+    assert any(node['id']==recent['lemma']['id'] and node['conditions']==edit['conditions'] for node in repaired['nodes'])
+    assert not any(node['id']==recent['theorem']['id'] for node in repaired['nodes'])
+    assert next(node for node in repaired['nodes'] if node['id']==theorem['id'])['statement']==corrected['statement']
+    new_link=next(edge for edge in repaired['edges'] if edge['id']==link['id'])
+    assert new_link['source']==theorem['id'] and new_link['anchors']==link['anchors']
+
+
+def test_replacing_extraction_preserves_saved_edits_and_authored_link_endpoints(api):
+    doc,graph,first=proposed(api)
+    theorem=next(node for node in graph['nodes'] if node['type']=='theorem')
+    lemma=next(node for node in graph['nodes'] if node['type']=='lemma')
+    proof=next(node for node in graph['nodes'] if node['type']=='proof')
+    assert api.patch(f'/api/graph/nodes/{theorem["id"]}/presentation',
+                     json={'expected_graph_version':0,'name':'Saved theorem name'}).status_code==200
+    link=api.post('/api/edges',json={'source':theorem['id'],'target':lemma['id'],
+        'type':'requires','rationale':'A personally recorded dependency.'})
+    assert link.status_code==201,link.text
+    assert api.post(f'/api/documents/{doc["id"]}/extract',json={}).status_code==200
+    current=api.get('/api/graph').json()
+    by_id={node['id']:node for node in current['nodes']}
+    assert by_id[theorem['id']]['name']=='Saved theorem name' and by_id[theorem['id']]['retained']
+    assert by_id[lemma['id']]['retained'] and proof['id'] not in by_id
+    assert next(edge for edge in current['edges'] if edge['id']==link.json()['id'])['retained']
+    assert len([node for node in current['nodes'] if node['type']=='theorem'])==1
+    assert len([node for node in current['nodes'] if node['type']=='lemma'])==1
+    with api.app.state.store.connect() as db:
+        assert tuple(db.execute('SELECT status,input,output FROM runs WHERE id=?',(first['id'],)).fetchone())==('superseded','[]',None)
+    assert len(api.get(f'/api/documents/{doc["id"]}/runs').json())==1
+
+
+def test_a_failed_replacement_keeps_the_last_graph(api,monkeypatch):
+    doc,graph,first=proposed(api)
+    def fail(*args):
+        raise ValueError('Extraction failed before validation.')
+    monkeypatch.setattr(OfflineProvider,'extract',fail)
+    assert api.post(f'/api/documents/{doc["id"]}/extract',json={}).status_code==422
+    assert api.get('/api/graph').json()==graph
+    runs=api.get(f'/api/documents/{doc["id"]}/runs').json()
+    assert [(run['id'],run['status']) for run in runs if run['status']=='complete']==[(first['id'],'complete')]
 
 
 def test_theorem_proof_lemma_dependency_has_no_circular_goal():

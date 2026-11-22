@@ -43,7 +43,7 @@ export default function Inspector({node,paper,graph,passages,busy,onClose,onSave
   <div className="inspector-heading"><span><span className="type-dot"/>Knowledge details</span><button className="icon-button" onClick={onClose} aria-label="Close details"><X size={17}/></button></div>
   <div className="inspector-body" ref={body}>
    {linkedNodes.length>1&&<label className="field-label passage-node-picker">Linked knowledge · {linkedNodes.length}<select value={node.id} onChange={e=>{const next=linkedNodes.find(n=>n.id===e.target.value);if(next)onSelect(next);}}>{linkedNodes.map(n=><option value={n.id} key={n.id}>{nodeName(n,graph)}</option>)}</select></label>}
-   <div className="inspector-meta"><span className={`badge ${node.type}`}>{humanize(node.type)}</span><span className="compact-review-status">{node.type==='source'?'Source':node.candidate?'Unreviewed':'Reviewed'}{firstPassage&&` · p. ${firstPassage.page}`}</span></div>
+   <div className="inspector-meta"><span className={`badge ${node.type}`}>{humanize(node.type)}</span><span className="compact-review-status">{node.type==='source'?'Source':node.retained?'Saved draft':node.candidate?'Unreviewed':'Reviewed'}{firstPassage&&` · p. ${firstPassage.page}`}</span></div>
    {editing?<>
     <label className="field-label">Node name<input value={name} maxLength={160} placeholder={nodeName({...node,name:''},graph)} onChange={e=>setName(e.target.value)}/></label>
     <label className="field-label">Card summary<textarea aria-label="Card summary" rows={3} value={summary} maxLength={1200} placeholder={nodeSummary({...node,summary:''})} onChange={e=>setSummary(e.target.value)}/></label>

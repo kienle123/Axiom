@@ -175,6 +175,7 @@ def register_source_math(app,store):
             if not db.execute('SELECT id FROM documents WHERE id=?',(document_id,)).fetchone():raise HTTPException(404,'Paper not found')
     @app.get('/api/documents/{document_id}/source-math')
     def status(document_id:str):
+        from .source_tex import tex_status
         require(document_id)
         try:
             source_error=None
@@ -182,7 +183,7 @@ def register_source_math(app,store):
             except ValueError as exc:source=None;source_error=str(exc)
             arxiv_id=source['arxiv_id'] if source else detect_id(store.root/'documents'/f'{document_id}.pdf')
             plan,report=pending_plan(store,document_id,source) if source else ([],None)
-            return {'arxiv_id':arxiv_id,'ready':bool(source),'source_error':source_error,'source':{k:source[k] for k in ('sha256','url','unit_count','math_count')} if source else None,'plan':[{k:v for k,v in p.items() if k!='knowledge'} for p in plan],'report':report,'notice':'Source import downloads public arXiv HTML once. Later extraction uses the saved snapshot offline. Edited and accepted claims are preserved.'}
+            return {'arxiv_id':arxiv_id,'ready':bool(source),'source_error':source_error,'source':{k:source[k] for k in ('sha256','url','unit_count','math_count')} if source else None,'plan':[{k:v for k,v in p.items() if k!='knowledge'} for p in plan],'report':report,'tex':tex_status(store,document_id),'notice':'Source import downloads public arXiv HTML once. Later extraction uses the saved snapshot offline. Edited and accepted claims are preserved.'}
         except ValueError as exc:raise HTTPException(422,str(exc)) from exc
     @app.post('/api/documents/{document_id}/source-math')
     def fetch(document_id:str,body:DownloadRequest):
@@ -191,6 +192,16 @@ def register_source_math(app,store):
         try:source=import_source(store,document_id)
         except ValueError as exc:raise HTTPException(422,str(exc)) from exc
         return {'ready':True,'sha256':source['sha256'],'units':source['unit_count']}
+    @app.post('/api/documents/{document_id}/source-tex')
+    def fetch_tex(document_id: str, body: DownloadRequest):
+        from .source_tex import import_tex
+        require(document_id)
+        if not body.allow_download:
+            raise HTTPException(422, 'Confirm the one-time arXiv TeX download')
+        try:
+            return import_tex(store, document_id)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
     @app.post('/api/documents/{document_id}/source-math/apply')
     def apply(document_id:str,body:ApplyRequest):
         require(document_id)

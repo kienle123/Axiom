@@ -239,12 +239,18 @@ def test_graph_relationship_integrity(client):
     assert client.post("/api/edges",json={**body,"type":"reported_in"}).status_code == 422
     assert client.post("/api/edges",json={**body,"type":"semantically_similar"}).status_code == 422
 
-def test_duplicate_suggestions_are_flagged_not_silently_merged(client):
+def test_new_extraction_replaces_untouched_proposals_and_removes_old_snapshot(client):
     doc,original_nodes=extracted(client)
-    assert client.post(f"/api/documents/{doc['id']}/extract",json={}).status_code == 200
+    old_run=original_nodes[0]["run_id"]
+    response=client.post(f"/api/documents/{doc['id']}/extract",json={})
+    assert response.status_code == 200
     graph=client.get("/api/graph").json()
-    assert len([n for n in graph["nodes"] if n["candidate"]]) == 2*len(original_nodes)
-    assert len([n for n in graph["nodes"] if "Possible exact-text duplicates" in n["notes"]]) == len(original_nodes)
+    pending=[n for n in graph["nodes"] if n["candidate"]]
+    assert len(pending)==len(original_nodes)
+    assert {node["run_id"] for node in pending}=={response.json()["id"]}
+    with client.app.state.store.connect() as db:
+        assert not db.execute("SELECT id FROM runs WHERE id=?",(old_run,)).fetchone()
+        assert not db.execute("SELECT id FROM revisions WHERE entity_id=?",(original_nodes[0]["id"],)).fetchone()
 
 def test_manual_hypothesis_does_not_gain_validation(client):
     data=Knowledge(type="hypothesis",statement="A hypothetical mechanism worth testing.",interpretation="hypothesis").model_dump(mode="json")

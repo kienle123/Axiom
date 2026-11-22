@@ -11,6 +11,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from .extraction import (CompatibleProvider, OfflineProvider, PROMPT_VERSION, SYSTEM_PROMPT,
                          extraction_input, public_endpoint, validate_provenance)
+from .extraction_duplicates import existing_relationships, node_signature, relationship_signature, reviewed_matches
+from .extraction_retention import discard_superseded_extractions, saved_pending_matches, saved_proposals
 from .models import (SCHEMA_VERSION, EdgeInput, Edit, Extraction, ExtractionRequest,
                      Knowledge, ManualNode, NodeType, Review, validate_relationship_roles)
 from .parsing import normalize, parse_pdf
@@ -19,6 +21,7 @@ from .locations import data_directory
 from .analysis import register_analysis
 from .analysis_cache import AnalysisCache,cache_path
 from .source_math import register_source_math,load_source
+from .source_tex import load_tex
 from .offline_pipeline import PIPELINE_VERSION
 from .zotero import register_zotero
 from .projects import register_projects
@@ -188,24 +191,70 @@ def create_app(data_dir: Path | None = None):
         raw = None
         provider = None
         try:
-            provider = CompatibleProvider(body.paper_kind) if body.mode == "model" else OfflineProvider(body.paper_kind,cache=AnalysisCache(cache_path(store.root)),math_source=load_source(store,document_id))
+            if body.mode == "model":
+                provider = CompatibleProvider(body.paper_kind)
+            else:
+                tex_source = None
+                config['use_tex_references'] = body.use_tex_references
+                if body.use_tex_references:
+                    try:
+                        tex_source = load_tex(store, document_id)
+                    except ValueError as exc:
+                        config['source_tex'] = {'error': str(exc)}
+                provider = OfflineProvider(
+                    body.paper_kind, cache=AnalysisCache(cache_path(store.root)),
+                    math_source=load_source(store, document_id), tex_source=tex_source,
+                )
             result, raw = provider.extract(supplied)
             validate_provenance(result, supplied)
             with store.connect() as db:
-                ids = {n.key: uid() for n in result.nodes}
+                db.execute("BEGIN IMMEDIATE")
+                ids = {}
+                reviewed = reviewed_matches(db, document_id)
+                saved_rows, saved_ids = saved_proposals(db, document_id)
+                prior_edits = saved_pending_matches(db, saved_rows, saved_ids)
+                matching_candidates = {}
+                new_nodes = 0
+                reused_node_ids = set()
+                existing = db.execute("SELECT id,payload FROM nodes WHERE document_id=?", (document_id,)).fetchall()
+                statements = {}
+                for row in existing:
+                    statement = normalize(json.loads(row["payload"])["statement"]).casefold()
+                    statements.setdefault(statement, []).append(row["id"])
                 for node in result.nodes:
                     data = node.model_dump(mode="json", exclude={"key"})
-                    existing = db.execute("SELECT id,payload FROM nodes WHERE document_id=? UNION ALL SELECT id,payload FROM proposals WHERE document_id=? AND kind='node'", (document_id, document_id)).fetchall()
-                    duplicates = [r["id"] for r in existing if normalize(json.loads(r["payload"])["statement"]).casefold() == normalize(data["statement"]).casefold()]
+                    signature = node_signature(data)
+                    match = reviewed.get(signature) or prior_edits.get(signature)
+                    if match:
+                        ids[node.key] = match
+                        reused_node_ids.add(match)
+                        continue
+                    if signature in matching_candidates:
+                        ids[node.key] = matching_candidates[signature]
+                        continue
+                    ids[node.key] = uid()
+                    if signature is not None:
+                        matching_candidates[signature] = ids[node.key]
+                    statement = normalize(data["statement"]).casefold()
+                    duplicates = statements.setdefault(statement, [])
                     if duplicates:
                         data["notes"] += f"\nPossible exact-text duplicates: {', '.join(duplicates[:5])}. Compare conditions before resolving; nothing was merged."
                     db.execute("INSERT INTO proposals VALUES (?,?,?,?,?,?,?,?)", (ids[node.key], document_id, run_id, "node", dump(data), "pending", 1, now()))
                     revision(db, ids[node.key], "propose", 1, None, data)
+                    duplicates.append(ids[node.key])
+                    new_nodes += 1
+                known_relationships = existing_relationships(db, document_id)
+                new_edges = 0
                 for edge in result.edges:
                     data = {"source": ids[edge.source_key], "target": ids[edge.target_key], "type": edge.type.value, "rationale": edge.rationale,"anchors":[a.model_dump() for a in edge.anchors]}
+                    signature = relationship_signature(data)
+                    if data["source"] == data["target"] or signature in known_relationships:
+                        continue
                     proposal_id = uid()
                     db.execute("INSERT INTO proposals VALUES (?,?,?,?,?,?,?,?)", (proposal_id, document_id, run_id, "edge", dump(data), "pending", 1, now()))
                     revision(db, proposal_id, "propose", 1, None, data)
+                    known_relationships.add(signature)
+                    new_edges += 1
                 if body.mode=='offline' and provider.analysis:
                     analysis=provider.analysis
                     config['analysis']={'version':analysis['version'],'nlp':analysis['nlp'],'stats':analysis['stats'],'cache':provider.cache_info,
@@ -213,10 +262,15 @@ def create_app(data_dir: Path | None = None):
                         'manifest':[{'id':u['id'],'role':u['role'],'label':u['label'],'scope':u['scope'],'section':u['section'],'goal':u['goal'],'goal_kind':u['goal_kind'],
                             'parts':[{k:p[k] for k in ('passage_id','start','end','page')} for p in u['parts']]} for u in analysis['units']]}
                     if analysis.get('source_math'):config['source_math']=analysis['source_math']
+                    if provider.tex_report:
+                        config['source_tex'] = provider.tex_report
                 config["paper_kind"]=result.paper_kind
-                config["relationship_count"]=len(result.edges)
+                config["relationship_count"]=new_edges
+                config["reused_node_count"]=len(reused_node_ids)
                 db.execute("UPDATE runs SET status='complete', output=?,config=? WHERE id=?", (raw,dump(config),run_id))
-            return {"id": run_id, "count": len(result.nodes), "edges": len(result.edges), "limitations": result.limitations,"paper_kind":result.paper_kind, "coverage": config["coverage"]}
+                discard_superseded_extractions(db, document_id)
+            return {"id": run_id, "count": new_nodes, "edges": new_edges, "reused_nodes": len(reused_node_ids),
+                    "limitations": result.limitations,"paper_kind":result.paper_kind, "coverage": config["coverage"], "source_tex": config.get('source_tex')}
         except (ValueError, ValidationError, KeyError, IndexError, TypeError, httpx.HTTPError) as exc:
             # Never expose upstream response bodies or credentials to the browser.
             message = str(exc) if isinstance(exc, ValueError) and not isinstance(exc, ValidationError) else f"Model output or request failed validation ({type(exc).__name__})"
@@ -228,12 +282,14 @@ def create_app(data_dir: Path | None = None):
     @app.get("/api/graph")
     def graph(document_id: str | None = None, q: str = ""):
         with store.connect() as db:
+            retained_runs={r['id'] for r in db.execute("SELECT id FROM runs WHERE status='superseded'")}
             nodes = []
             for row in db.execute("SELECT * FROM nodes"):
                 data = json.loads(row["payload"])
                 nodes.append({**dict(row), **data, "payload": None, "candidate": False, "review_status": "accepted"})
             for row in db.execute("SELECT * FROM proposals WHERE kind='node' AND status='pending'"):
-                nodes.append({**dict(row), **json.loads(row["payload"]), "payload": None, "candidate": True, "review_status": "pending"})
+                nodes.append({**dict(row), **json.loads(row["payload"]), "payload": None, "candidate": True,
+                              "review_status": "pending", "retained": row["run_id"] in retained_runs})
             if document_id:
                 nodes = [n for n in nodes if n["document_id"] == document_id]
             nodes = [node_presentation(db,n) for n in nodes if not archived(db,n["id"])]
@@ -245,7 +301,7 @@ def create_app(data_dir: Path | None = None):
             for row in db.execute("SELECT * FROM proposals WHERE kind='edge' AND status='pending'"):
                 data = json.loads(row["payload"])
                 if data["source"] in ids and data["target"] in ids and not archived(db,row["id"]):
-                    edges.append(edge_record(db,row["id"]))
+                    edges.append({**edge_record(db,row["id"]), "retained": row["run_id"] in retained_runs})
             for node in nodes:
                 if node["candidate"] and node["document_id"] in ids:
                     edges.append({"id": f"provenance-{node['id']}", "source": node["id"], "target": node["document_id"], "type": "reported_in", "candidate": True, "structural": True})
@@ -360,7 +416,9 @@ def create_app(data_dir: Path | None = None):
     @app.get("/api/documents/{document_id}/runs")
     def runs(document_id: str):
         with store.connect() as db:
-            return [{**dict(r), "config": json.loads(r["config"]), "input": json.loads(r["input"])} for r in db.execute("SELECT * FROM runs WHERE document_id=? ORDER BY created_at DESC", (document_id,))]
+            return [{**dict(r), "config": json.loads(r["config"]), "input": json.loads(r["input"])}
+                    for r in db.execute("""SELECT * FROM runs WHERE document_id=? AND status!='superseded'
+                                           ORDER BY created_at DESC,rowid DESC""", (document_id,))]
 
     @app.get("/api/export")
     def export():

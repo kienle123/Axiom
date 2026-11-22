@@ -3,11 +3,26 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import ts from 'typescript';
 const compiled=ts.transpileModule(await readFile(new URL('../frontend/src/graphNavigation.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText;
-const {dependency,flowLabel,traceIds,connectionGroups,overviewIds,sourceOrder,outlineGroups}=await import('data:text/javascript;base64,'+Buffer.from(compiled).toString('base64'));
+const {dependency,flowLabel,traceIds,connectionGroups,overviewIds,sourceOrder,outlineGroups,graphForRun}=await import('data:text/javascript;base64,'+Buffer.from(compiled).toString('base64'));
 const node=(id,type='claim',anchors=[])=>({id,type,anchors});
 const edge=(source,target,type,extra={})=>({id:source+'-'+target+'-'+type,source,target,type,...extra});
 const g={nodes:[node('a','assumption'),node('l','lemma'),node('p','proof'),node('t','theorem'),node('c','corollary'),node('e','experiment'),node('q','claim'),node('s','source')],edges:[edge('l','a','requires'),edge('p','l','requires'),edge('t','p','proved_by'),edge('c','t','derived_from'),edge('e','t','supports',{candidate:true}),edge('t','q','contradicts'),edge('q','a','equivalent_to'),edge('t','s','reported_in',{structural:true})]};
 const sorted=ids=>[...ids].sort();
+test('paper view shows one extraction alongside reviewed knowledge and saved drafts',()=>{
+ const old={candidate:true,run_id:'old'};
+ const latest={candidate:true,run_id:'latest'};
+ const graph={
+  nodes:[node('reviewed','theorem'),node('manual','claim'),{...node('old-proof','proof'),...old},{...node('new-proof','proof'),...latest},{...node('saved'),...old,retained:true}],
+  edges:[edge('reviewed','old-proof','proved_by',old),edge('reviewed','new-proof','proved_by',latest),
+         edge('reviewed','manual','requires',old),edge('reviewed','manual','supports',{...old,human_authored:true})],
+ };
+ const current=graphForRun(graph,'latest');
+ assert.deepEqual(current.nodes.map(n=>n.id),['reviewed','manual','new-proof','saved']);
+ assert.deepEqual(current.edges.map(e=>e.id),['reviewed-new-proof-proved_by','reviewed-manual-supports']);
+ assert.deepEqual(graphForRun(graph,'old').edges.map(e=>e.id),['reviewed-old-proof-proved_by','reviewed-manual-requires','reviewed-manual-supports']);
+ assert.deepEqual(graphForRun(graph,null),graph);
+ assert.deepEqual(graphForRun(graph,undefined).nodes.map(n=>n.id),['reviewed','manual','saved']);
+});
 test('stored scientific relations project to consistent input-to-result flow without mutation',()=>{
  for(const type of ['requires','derived_from','proved_by','tested_by','measured_by','uses_method']){const e=edge('result','input',type);assert.deepEqual(dependency(e),{input:'input',result:'result'});assert.equal(e.source,'result');}
  assert.deepEqual(dependency(edge('evidence','claim','supports')),{input:'evidence',result:'claim'});

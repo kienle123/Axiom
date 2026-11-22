@@ -72,6 +72,120 @@ def test_appendix_scopes_resolve_repeated_local_labels():
  assert targets(r,'Theorem 2.')==['Lemma 1. The appendix B sequence is positive.']
 
 
+def test_repeated_theorem_connects_its_early_statement_to_a_late_proof():
+ statement='Theorem 1.2. Every trajectory of the finite system has a bounded score.'
+ _,r,_=result('1 Main results',statement,'Lemma 2.1. A uniform upper bound applies to each term.',
+              '4 Separate construction',statement,'4.1 Completing the construction',
+              'Proof of Theorem 1.2. Apply Lemma 2.1 to each term of the trajectory. QED.')
+ theorem,= [n for n in r.nodes if n.type=='theorem']
+ assert [anchor.passage_id for anchor in theorem.anchors]==['p1','p4']
+ assert targets(r,'Theorem 1.2.')==['Lemma 2.1. A uniform upper bound applies to each term.']
+ assert any(e.source_key==theorem.key and e.type=='proved_by' and e.anchors[0].passage_id=='p6' for e in r.edges)
+
+
+def test_distinct_statements_with_the_same_label_do_not_share_a_proof():
+ a,r,_=result('1 Main results','Theorem 2. Every trajectory of the finite system has a bounded score.',
+              '4 A separate construction','Theorem 2. Every trajectory of the finite system has an unbounded score.',
+              'Proof of Theorem 2. The explicit construction establishes the conclusion. QED.')
+ assert len([n for n in r.nodes if n.type=='theorem'])==2
+ assert not any(e.type=='proved_by' for e in r.edges)
+ assert any(d['kind']=='ambiguous_reference' for d in a['diagnostics'])
+
+
+@pytest.mark.parametrize('locator,proposes_proof',[
+ ('We prove Theorem 2 in Appendix D.',True),
+ ('Theorem 2, proved in Appendix D, has an application.',True),
+ ('We give a sketch of Theorem 2 in Appendix D.',False),
+ ('We do not prove Theorem 2 in Appendix D.',False),
+])
+def test_explicit_appendix_proof_location_with_restatement(locator,proposes_proof):
+ statement='Theorem 2. Every trajectory of the finite system has a bounded score.'
+ _,r,_=result('1 Main results',locator,statement,'References','D Bounds from the construction',
+              statement,'Choose a finite partition of the state space and apply the bound to each part separately.')
+ links=[e for e in r.edges if e.type=='proved_by']
+ assert bool(links)==proposes_proof
+ if links:assert [anchor.passage_id for anchor in links[0].anchors]==['p1','p4','p6']
+
+
+def test_explicit_specialization_connects_the_named_conclusions_jointly():
+ _,r,_=result('Theorem 1. The first advertised space bound holds at the stated ratio.',
+              'Theorem 2. The second advertised space bound holds at the stated ratio.',
+              'Lemma 3. The finite-system construction bounds the quantum space.',
+              'Lemma 4. The communication argument bounds the classical space.',
+              'A Calculations for the main results',
+              'We specialize Lemma 3 and Lemma 4 to prove Theorem 1 and Theorem 2.')
+ step,= [n for n in r.nodes if n.type=='derivation']
+ by_key={n.key:n.type for n in r.nodes}
+ assert sorted(by_key[e.source_key] for e in r.edges if e.target_key==step.key and e.type=='derived_from')==['theorem','theorem']
+ assert sorted(by_key[e.target_key] for e in r.edges if e.source_key==step.key and e.type=='requires')==['lemma','lemma']
+
+
+@pytest.mark.parametrize(('pointer','second_topic','inferred'),[
+ ('Combining the intermediate bounds gives the headline results Theorems 1.1 and 1.2. We present these calculations in Appendix A.',
+  'weighted membership',True),
+ ('The appendix discusses related bounds. See Appendix A for background.',
+  'weighted membership',False),
+ ('Combining the intermediate bounds does not give the headline results Theorems 1.1 and 1.2. We present these calculations in Appendix A.',
+  'weighted membership',False),
+ ('Combining the intermediate bounds gives the headline results Theorems 1.1 and 1.2. We present these calculations in Appendix A.',
+  'membership',False),
+])
+def test_calculation_links_need_a_locator_unique_topics_and_proof_evidence(pointer,second_topic,inferred):
+ _,graph,p=result(
+     '1 Main results',
+     'Theorem 1.1 (Bounds for membership). The algorithm has two resource guarantees.',
+     '• The procedure uses a single pass.',
+     '• The memory usage is bounded.',
+     'Theorem 1.2 (Bounds for weighted membership). The algorithm has two resource guarantees.',
+     '• The weighted procedure uses a single pass.',
+     '• The weighted memory usage is bounded.',
+     'Lemma 3. The partition theorem supplies a common counting inequality.',
+     pointer,
+     'A Calculations for the main results',
+     'Theorem A.1. For membership, the algorithm has two resource guarantees.',
+     '1. The procedure uses a single pass.',
+     '2. The memory usage is bounded.',
+     'Proof. By Lemma 3, both resource guarantees follow. QED.',
+     f'Theorem A.2. For {second_topic}, the algorithm has two resource guarantees.',
+     '1. The procedure uses a single pass.',
+     '2. The memory usage is bounded.',
+     'Proof. By Lemma 3, both resource guarantees follow. QED.',
+ )
+ inferred_edges=[edge for edge in graph.edges if edge.rationale.startswith('Inferred across passages')]
+ if not inferred:
+  assert not inferred_edges
+  return
+ names={node.key:node.original_statement.split()[1].rstrip('.') for node in graph.nodes if node.type=='theorem'}
+ assert {(names[edge.source_key],names[edge.target_key]) for edge in inferred_edges}=={('1.1','A.1'),('1.2','A.2')}
+ assert all(edge.type=='derived_from' and len({anchor.passage_id for anchor in edge.anchors})>=7 for edge in inferred_edges)
+ assert all(edge.anchors[0].quote==pointer and edge.anchors[1].passage_id==p[9]['id'] for edge in inferred_edges)
+
+
+def test_numbered_claims_are_proved_and_can_jointly_bound_a_quantity():
+ _,r,_=result('Claim 4.1. The initialization failure probability is small.',
+              'Proof. Apply the direct estimate for initialization. QED.',
+              'Claim 4.2. The decoding failure probability is small.',
+              'Proof. Apply the direct estimate for decoding. QED.',
+              'Theorem 5. The algorithm succeeds with high probability.',
+              'Proof. Claim 4.1 and Claim 4.2 bound the total failure probability. QED.')
+ assert len([e for e in r.edges if e.type=='proved_by'])==3
+ assert targets(r,'Theorem 5.')==[
+     'Claim 4.1. The initialization failure probability is small.',
+     'Claim 4.2. The decoding failure probability is small.',
+ ]
+
+
+def test_bibliography_entries_end_a_proof_when_pdf_loses_heading():
+ p=passages('Theorem 1. Every trajectory stays in a bounded region.',
+            'Proof. Every update lies in a fixed compact region by construction.',
+            '[XYZ26] Example Authors. First reference, 2026.',
+            '[ZZZ26] Example Authors. Second reference, 2026.',
+            'A Deferred estimates')
+ units,_=structural_units(p)
+ assert [u.role for u in units]==['theorem','proof','bibliography','bibliography','section']
+ assert units[1].text==p[1]['text']
+
+
 def test_joint_premises_are_preserved_without_pairwise_sufficiency():
  _,r,_=result('Lemma 1. The sequence is increasing.','Lemma 2. The sequence is bounded above.','Theorem 3. The sequence converges.','Proof. Combining Lemmas 1 and 2, the claim follows. ■')
  assert len(targets(r,'Theorem 3.'))==2
