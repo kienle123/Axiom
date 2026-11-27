@@ -1,43 +1,17 @@
-export type NodeKind =
-  | 'claim'
-  | 'concept'
-  | 'assumption'
-  | 'mathematical_relation'
-  | 'method'
-  | 'model'
-  | 'evidence'
-  | 'source'
-  | 'derivation'
-  | 'hypothesis'
-  | 'theorem'
-  | 'lemma'
-  | 'proposition'
-  | 'corollary'
-  | 'proof'
-  | 'experiment'
-  | 'experimental_claim';
-export type Assessment = 'unknown' | 'supported' | 'challenged' | 'not_established';
-export interface Knowledge {
-  type: NodeKind;
-  statement: string;
-  original_statement: string;
-  domain: string;
-  concepts: string[];
-  assumptions: string[];
-  conditions: string;
-  parameters: string;
-  units: string;
-  uncertainty: string;
-  latex: string | null;
-  interpretation: 'author_assertion' | 'observation' | 'human_interpretation' | 'hypothesis' | 'unknown';
-  anchors: { passage_id: string; quote: string }[];
-  evaluations: {
-    extraction_fidelity: Assessment;
-    evidence_quality: Assessment;
-    scientific_validity: Assessment;
-  };
-  notes: string;
-}
+import type { components } from './api.generated';
+
+export type NodeKind = components['schemas']['NodeType'];
+export type RelationKind = components['schemas']['Relationship'];
+export type Anchor = components['schemas']['Anchor'];
+export type Evaluations = Required<components['schemas']['Evaluations']>;
+export type Assessment = Evaluations['extraction_fidelity'];
+export type Knowledge = Required<components['schemas']['Knowledge']>;
+
+export type ApiExtractionRequest = components['schemas']['ExtractionRequest'];
+export type ApiReview = components['schemas']['Review'];
+export type ApiEdit = components['schemas']['Edit'];
+export type ApiNodePresentation = components['schemas']['NodePresentation'];
+
 export interface GraphNode extends Knowledge {
   id: string;
   document_id: string | null;
@@ -52,6 +26,7 @@ export interface GraphNode extends Knowledge {
   collapsed?: boolean;
   graph_version?: number;
 }
+
 export interface GraphEdge {
   id: string;
   source: string;
@@ -66,14 +41,16 @@ export interface GraphEdge {
   run_id?: string | null;
   retained?: boolean;
   human_authored?: boolean;
-  anchors?: { passage_id: string; quote: string }[];
+  anchors?: Anchor[];
 }
-export interface NodePresentation {
+
+export type NodePresentation = {
   name?: string;
   summary?: string;
   collapsed?: boolean;
   expected_graph_version: number;
-}
+};
+
 export interface Paper {
   id: string;
   title: string;
@@ -90,16 +67,19 @@ export interface Paper {
   };
   project_ids: string[];
 }
+
 export interface Passage {
   id: string;
   page: number;
   bbox: [number, number, number, number];
   text: string;
 }
+
 export interface Graph {
   nodes: GraphNode[];
   edges: GraphEdge[];
 }
+
 export interface SemanticReport {
   status: 'complete' | 'unavailable' | 'no_queries';
   message?: string;
@@ -117,6 +97,7 @@ export interface SemanticReport {
     }[];
   }[];
 }
+
 export interface Run {
   id: string;
   mode: string;
@@ -141,6 +122,7 @@ export interface Run {
   };
   output: string | null;
 }
+
 export interface Revision {
   id: string;
   action: string;
@@ -158,6 +140,7 @@ export interface Project {
   version: number;
   document_ids: string[];
 }
+
 export interface OverviewNode {
   id: string;
   project_id: string;
@@ -169,6 +152,7 @@ export interface OverviewNode {
   y: number;
   version: number;
 }
+
 export interface OverviewEdge {
   id: string;
   project_id: string;
@@ -179,17 +163,19 @@ export interface OverviewEdge {
   version: number;
   archived: number;
 }
+
 export interface Overview {
   project: Project;
   nodes: OverviewNode[];
   edges: OverviewEdge[];
 }
+
 export interface Citation {
   id: string;
   document_id: string;
   label: string;
   raw_text: string;
-  anchors: { passage_id: string; quote: string }[];
+  anchors: Anchor[];
   pages: number[];
   doi: string | null;
   arxiv: string | null;
@@ -216,7 +202,8 @@ export const kinds: NodeKind[] = [
   'experiment',
   'experimental_claim',
 ];
-export const relations = [
+
+export const relations: RelationKind[] = [
   'requires',
   'derived_from',
   'supports',
@@ -232,7 +219,9 @@ export const relations = [
   'tested_by',
   'reported_in',
 ];
+
 export const humanize = (s: string) => s.replaceAll('_', ' ');
+
 export function toKnowledge(node: GraphNode): Knowledge {
   const {
     type,
