@@ -1441,6 +1441,7 @@ export default function App() {
                               key={graphViewKey}
                               memory={graphViews.current.get(graphViewKey)!}
                               contextGraph={paperGraph}
+                              paperKind={activeRun?.config.paper_kind}
                               onSelectEdge={editEdge}
                               onToggle={(n) => void toggleNode(n)}
                               busy={!!busy}

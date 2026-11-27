@@ -36,10 +36,18 @@ import { CitedText } from './Citations';
 import { compactNodeName, nodeName, nodeSummary } from './graphPresentation';
 import { dependency, flowLabel, type GraphMode } from './graphNavigation';
 import { COMPACT_ROW, MARKER_DIAMETER, compactEdgePath, compactPositions } from './compactGraph';
+import ClusterCanvas, { type ClusterCanvasMemory } from './ClusterCanvas';
+import { resolveClusterMode, type GraphViewStyle } from './clusterLayout';
 
 type CanvasMemory = { positions?: Record<string, { x: number; y: number }>; viewport?: Viewport };
 type Presentation = 'compact' | 'expanded' | 'mixed';
-export type GraphViewMemory = Partial<Record<Presentation, CanvasMemory>>;
+export type GraphViewMemory = Partial<
+  Record<Presentation | 'flow' | 'hub' | 'grid' | 'cards', CanvasMemory>
+> & {
+  flow?: ClusterCanvasMemory;
+  hub?: ClusterCanvasMemory;
+  style?: 'auto' | GraphViewStyle;
+};
 
 export type GraphDockProps = {
   graphMode: GraphMode;
@@ -184,6 +192,7 @@ const edgeTypes = { compact: CompactEdge };
 
 type GraphProps = {
   contextGraph: Graph;
+  paperKind?: string;
   onToggle: (node: GraphNode) => void;
   busy: boolean;
   onSelectEdge: (edge: GraphEdge) => void;
@@ -194,20 +203,186 @@ type GraphProps = {
   dock?: GraphDockProps;
 };
 
-export default function KnowledgeGraph({ memory, ...props }: GraphProps & { memory: GraphViewMemory }) {
+export default function KnowledgeGraph({
+  memory,
+  paperKind,
+  ...props
+}: GraphProps & { memory: GraphViewMemory }) {
+  const [stylePref, setStylePref] = useState<'auto' | GraphViewStyle>(() => memory.style ?? 'auto');
+  useEffect(() => {
+    setStylePref(memory.style ?? 'auto');
+  }, [memory]);
+
   const scientific = props.graph.nodes.filter((node) => node.type !== 'source');
-  const presentation = scientific.some((node) => node.collapsed)
+  const cardsPresentation: Presentation = scientific.some((node) => node.collapsed)
     ? scientific.every((node) => node.collapsed)
       ? 'compact'
       : 'mixed'
     : 'expanded';
+
+  const autoMode = useMemo(
+    () => resolveClusterMode(paperKind, props.graph.nodes),
+    [paperKind, props.graph.nodes],
+  );
+  const effectiveStyle: GraphViewStyle = stylePref === 'auto' ? autoMode : stylePref;
+  const hasScatteredEdges = props.graph.edges.some((e) => edgeOrigin(e) === 'scattered_support');
+  const { dock, busy, graph, contextGraph, selected, onSelect, onSelectEdge } = props;
+
+  const chooseStyle = (next: GraphViewStyle) => {
+    memory.style = next;
+    setStylePref(next);
+    if (next === 'cards' && cardsPresentation === 'compact') {
+      dock?.onCollapseAll(false);
+    }
+  };
+
   return (
-    <GraphCanvas
-      key={presentation}
-      {...props}
-      presentation={presentation}
-      memory={(memory[presentation] ??= {})}
-    />
+    <div className="paper-graph-canvas">
+      {effectiveStyle === 'flow' || effectiveStyle === 'hub' ? (
+        <ClusterCanvas
+          key={effectiveStyle}
+          graph={graph}
+          contextGraph={contextGraph}
+          selected={selected}
+          mode={effectiveStyle}
+          memory={(memory[effectiveStyle] ??= {})}
+          onSelect={onSelect}
+          onSelectEdge={onSelectEdge}
+        />
+      ) : (
+        <GraphCanvas
+          key={effectiveStyle === 'grid' ? 'grid' : cardsPresentation}
+          {...props}
+          presentation={effectiveStyle === 'grid' ? 'compact' : cardsPresentation}
+          memory={(memory[effectiveStyle === 'grid' ? 'grid' : cardsPresentation] ??= {})}
+        />
+      )}
+      {hasScatteredEdges && (
+        <div className="canvas-edge-legend" aria-label="Edge origin legend">
+          <span>
+            <i className="edge-swatch" />
+            Extract
+          </span>
+          <span>
+            <i className="edge-swatch scattered" />
+            Gaps support
+          </span>
+        </div>
+      )}
+      {dock && (
+        <div className="canvas-dock" role="toolbar" aria-label="Graph canvas controls">
+          <div className="dock-group" role="group" aria-label="Graph scope">
+            <button
+              type="button"
+              className={dock.graphMode === 'overview' ? 'active' : ''}
+              onClick={dock.onOverview}
+            >
+              Overview
+            </button>
+            <button type="button" className={dock.graphMode === 'all' ? 'active' : ''} onClick={dock.onAll}>
+              All
+            </button>
+            {dock.canTrace && (
+              <>
+                <button
+                  type="button"
+                  className={dock.graphMode === 'prerequisites' ? 'active' : ''}
+                  onClick={() => dock.onTrace('prerequisites')}
+                >
+                  Prereqs
+                </button>
+                <button
+                  type="button"
+                  className={dock.graphMode === 'consequences' ? 'active' : ''}
+                  onClick={() => dock.onTrace('consequences')}
+                >
+                  Conseq
+                </button>
+                <button
+                  type="button"
+                  className={dock.graphMode === 'neighborhood' ? 'active' : ''}
+                  onClick={() => dock.onTrace('neighborhood')}
+                >
+                  Neighbors
+                </button>
+              </>
+            )}
+          </div>
+          <span className="dock-divider" aria-hidden="true" />
+          <div className="dock-group" role="group" aria-label="Graph layout style">
+            <button
+              type="button"
+              className={effectiveStyle === 'flow' ? 'active' : ''}
+              title={
+                autoMode === 'flow'
+                  ? 'Flow-biased cluster (recommended for theory papers)'
+                  : 'Flow-biased dependency cluster'
+              }
+              onClick={() => chooseStyle('flow')}
+            >
+              Flow
+            </button>
+            <button
+              type="button"
+              className={effectiveStyle === 'hub' ? 'active' : ''}
+              title={
+                autoMode === 'hub'
+                  ? 'Topic-hub cluster (recommended for experimental/mixed papers)'
+                  : 'Topic-hub cluster'
+              }
+              onClick={() => chooseStyle('hub')}
+            >
+              Hub
+            </button>
+            <button
+              type="button"
+              className={effectiveStyle === 'grid' ? 'active' : ''}
+              title="Strict dependency column grid"
+              onClick={() => chooseStyle('grid')}
+            >
+              Grid
+            </button>
+            <button
+              type="button"
+              className={effectiveStyle === 'cards' ? 'active' : ''}
+              disabled={busy}
+              title="Detailed node cards"
+              onClick={() => chooseStyle('cards')}
+            >
+              Cards
+            </button>
+            {effectiveStyle === 'cards' && cardsPresentation === 'mixed' && (
+              <span className="dock-mixed-badge" title="Some cards collapsed individually">
+                Mixed
+              </span>
+            )}
+          </div>
+          <span className="dock-divider" aria-hidden="true" />
+          <div className="dock-group" role="group" aria-label="Graph edits">
+            <button type="button" disabled={busy} onClick={dock.onAddNode}>
+              <Plus size={13} />
+              Node
+            </button>
+            <button type="button" disabled={busy || !dock.canAddLink} onClick={dock.onAddLink}>
+              <Link2 size={13} />
+              Link
+            </button>
+            <button type="button" onClick={dock.onDeleted}>
+              <Trash2 size={13} />
+              Deleted
+            </button>
+          </div>
+          {dock.graphMode === 'all' && dock.viewCount > 100 && (
+            <>
+              <span className="dock-divider" aria-hidden="true" />
+              <button type="button" className="dock-extra-btn" onClick={dock.onToggleShowAll}>
+                {dock.showAll ? 'First 100' : `Show all ${dock.viewCount}`}
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -222,11 +397,9 @@ function GraphCanvas({
   busy,
   memory,
   presentation,
-  dock,
-}: GraphProps & { memory: CanvasMemory; presentation: Presentation }) {
+}: Omit<GraphProps, 'dock' | 'paperKind'> & { memory: CanvasMemory; presentation: Presentation }) {
   const [instance, setInstance] = useState<Pick<ReactFlowInstance, 'fitView' | 'setViewport'> | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
-  const lastSelected = useRef(selected);
   const container = useRef<HTMLDivElement>(null);
   const currentSelection = useRef(selected);
   currentSelection.current = selected;
@@ -370,12 +543,6 @@ function GraphCanvas({
     () => setNodes((ns) => ns.map((n) => ({ ...n, selected: n.id === selected }))),
     [selected, setNodes],
   );
-  useEffect(() => {
-    if (lastSelected.current === selected) return;
-    lastSelected.current = selected;
-    if (selected && instance)
-      void instance.fitView({ nodes: [{ id: selected }], minZoom: 0.8, maxZoom: 1, duration: 200 });
-  }, [selected, instance]);
   function frameCompact(flow: Pick<ReactFlowInstance, 'setViewport'>) {
     if (!container.current || !baseNodes.length) return;
     const boxes = baseNodes.map((node) => node.position);
@@ -418,9 +585,8 @@ function GraphCanvas({
       observer.disconnect();
     };
   }, [instance, presentation]);
-  const hasScatteredEdges = graph.edges.some((e) => edgeOrigin(e) === 'scattered_support');
   return (
-    <div className="paper-graph-canvas" ref={container}>
+    <div className="reactflow-wrap" ref={container}>
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -469,106 +635,6 @@ function GraphCanvas({
           maskColor="rgba(247,249,246,.7)"
         />
       </ReactFlow>
-      {hasScatteredEdges && (
-        <div className="canvas-edge-legend" aria-label="Edge origin legend">
-          <span>
-            <i className="edge-swatch" />
-            Extract
-          </span>
-          <span>
-            <i className="edge-swatch scattered" />
-            Gaps support
-          </span>
-        </div>
-      )}
-      {dock && (
-        <div className="canvas-dock" role="toolbar" aria-label="Graph canvas controls">
-          <div className="dock-group" role="group" aria-label="Graph scope">
-            <button
-              type="button"
-              className={dock.graphMode === 'overview' ? 'active' : ''}
-              onClick={dock.onOverview}
-            >
-              Overview
-            </button>
-            <button type="button" className={dock.graphMode === 'all' ? 'active' : ''} onClick={dock.onAll}>
-              All
-            </button>
-            {dock.canTrace && (
-              <>
-                <button
-                  type="button"
-                  className={dock.graphMode === 'prerequisites' ? 'active' : ''}
-                  onClick={() => dock.onTrace('prerequisites')}
-                >
-                  Prereqs
-                </button>
-                <button
-                  type="button"
-                  className={dock.graphMode === 'consequences' ? 'active' : ''}
-                  onClick={() => dock.onTrace('consequences')}
-                >
-                  Conseq
-                </button>
-                <button
-                  type="button"
-                  className={dock.graphMode === 'neighborhood' ? 'active' : ''}
-                  onClick={() => dock.onTrace('neighborhood')}
-                >
-                  Neighbors
-                </button>
-              </>
-            )}
-          </div>
-          <span className="dock-divider" aria-hidden="true" />
-          <div className="dock-group" role="group" aria-label="Card density">
-            <button
-              type="button"
-              className={presentation === 'expanded' ? 'active' : ''}
-              disabled={busy}
-              onClick={() => dock.onCollapseAll(false)}
-            >
-              Cards
-            </button>
-            <button
-              type="button"
-              className={presentation === 'compact' ? 'active' : ''}
-              disabled={busy}
-              onClick={() => dock.onCollapseAll(true)}
-            >
-              Compact
-            </button>
-            {presentation === 'mixed' && (
-              <span className="dock-mixed-badge" title="Some cards collapsed individually">
-                Mixed
-              </span>
-            )}
-          </div>
-          <span className="dock-divider" aria-hidden="true" />
-          <div className="dock-group" role="group" aria-label="Graph edits">
-            <button type="button" disabled={busy} onClick={dock.onAddNode}>
-              <Plus size={13} />
-              Node
-            </button>
-            <button type="button" disabled={busy || !dock.canAddLink} onClick={dock.onAddLink}>
-              <Link2 size={13} />
-              Link
-            </button>
-            <button type="button" onClick={dock.onDeleted}>
-              <Trash2 size={13} />
-              Deleted
-            </button>
-          </div>
-          {dock.graphMode === 'all' && dock.viewCount > 100 && (
-            <>
-              <span className="dock-divider" aria-hidden="true" />
-              <button type="button" className="dock-extra-btn" onClick={dock.onToggleShowAll}>
-                {dock.showAll ? 'First 100' : `Show all ${dock.viewCount}`}
-              </button>
-            </>
-          )}
-        </div>
-      )}
     </div>
   );
 }
