@@ -6036,6 +6036,10 @@ h1 {
   height: clamp(480px, calc(100vh - 184px), 920px);
   min-height: 480px;
 }
+.compact-paper-workspace .workspace-body > .canvas-area {
+  height: 100%;
+  min-height: 0;
+}
 .workspace-body.with-outline {
   grid-template-columns: 195px minmax(0, 1fr);
   height: clamp(480px, calc(100vh - 184px), 920px);
