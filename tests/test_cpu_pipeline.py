@@ -649,3 +649,116 @@ def test_plural_proof_heading_and_proof_premise_cues():
         if e.source_key == proof.key and e.type == "requires"
     }
     assert deps == {"Lemma E.28", "Lemma E.29", "Lemma E.42", "Theorem D.23"}
+
+
+def test_toc_revtex_sections_and_proof_steps_preserve_scopes_and_proofs():
+    a, r, _ = result(
+        "I. INTRODUCTION",
+        "A Calculations for the headline theorems 35",
+        "A. Experimental setup and problem statement",
+        "Lemma 2.1. First main-body Gaussian bound.",
+        "Theorem 3. Main estimation guarantee.",
+        "Proof. Start with an algorithm step.",
+        "7 Lift each cell to the refinement set.",
+        "1. For Q in Q, the degree is bounded. Hence",
+        "Applying Lemma 2.1 yields the claim. QED.",
+        "Appendix A: Formal proofs",
+        "Lemma 2.1. First appendix-scoped estimate.",
+    )
+    lemmas = [u for u in a["units"] if u["role"] == "lemma"]
+    assert [u["scope"] for u in lemmas] == ["main", "A"]
+    assert "Main estimation guarantee" in targets(r, "Theorem 3.") or targets(r, "Theorem 3.") == [
+        "Lemma 2.1. First main-body Gaussian bound."
+    ]
+
+
+def test_inline_parenthetical_invocation_does_not_duplicate_result_node():
+    _, r, _ = result(
+        "Appendix E: Hardness",
+        "Lemma E.16. Variant of Vazirani's lemma in min-entropy.",
+        "Theorem E.17. Main hardness theorem.",
+        "Proof of Theorem E.17. Lemma E.16 (taking m = |I|) then implies that the bias is small. QED.",
+    )
+    e16_nodes = [n for n in r.nodes if n.statement.startswith("Lemma E.16")]
+    assert len(e16_nodes) == 1
+    assert targets(r, "Theorem E.17.") == ["Lemma E.16. Variant of Vazirani's lemma in min-entropy."]
+
+
+def test_informal_reverse_formal_appendix_pointers_and_prose_proofs():
+    _, r, _ = result(
+        "Theorem 1.1 (Informal; see also Theorem 3.9, Corollary 5.5). First informal result.",
+        "Theorem G.1 (Theorem 2, Exponential advantage). Restated result.",
+        "Theorem G.5 (Superpolynomial advantage). Second informal result.",
+        "Theorem 2 (Exponential advantage of quantum probes). Formal version of G.1.",
+        "Theorem 3.9. First walk speedup.",
+        "Corollary 5.5. Second walk speedup.",
+        "Lemma 2. Normal mode decomposition bound.",
+        "Theorem 1 (Sensing with squeezing). Main sensing theorem.",
+        "The full proof of Theorem 1 is given in the Appendix; see Corollary 16 for parity and Corollary 21 for testing.",
+        "Proposition C.1 (Adapted from [Jer26, Proposition 3.7]). External result must stay unlinked.",
+        "Corollary 16 (CV Learning Parity). First corollary.",
+        "Proof. Thanks to Lemma 2, the parity bound holds. QED.",
+        "Corollary 17 (Phase estimation, formal version of Theorem G.5). Reverse formal statement.",
+        "Corollary 21 (CV Hypothesis Testing). Second corollary.",
+        "Theorem 4. Estimator theorem without explicit Proof header.",
+        "We prove Theorem 4 for the estimator in Eq. (10). Applying Lemma 2 establishes the error bound across all modes and bins.",
+    )
+    nodes = {n.key: n for n in r.nodes}
+    derived = {
+        (
+            nodes[e.source_key].statement.split("(")[0].strip().split(".")[0],
+            nodes[e.target_key].statement.split("(")[0].strip().split(".")[0],
+        )
+        for e in r.edges
+        if e.type == "derived_from"
+    }
+    assert ("Theorem 1.1", "Theorem 3") in derived or any(
+        nodes[e.source_key].statement.startswith("Theorem 1.1")
+        and nodes[e.target_key].statement.startswith("Theorem 3.9")
+        for e in r.edges
+        if e.type == "derived_from"
+    )
+    assert any(
+        nodes[e.source_key].statement.startswith("Theorem 1.1")
+        and nodes[e.target_key].statement.startswith("Corollary 5.5")
+        for e in r.edges
+        if e.type == "derived_from"
+    )
+    assert any(
+        nodes[e.source_key].statement.startswith("Theorem G.1")
+        and nodes[e.target_key].statement.startswith("Theorem 2 ")
+        for e in r.edges
+        if e.type == "derived_from"
+    )
+    assert any(
+        nodes[e.source_key].statement.startswith("Theorem G.5")
+        and nodes[e.target_key].statement.startswith("Corollary 17")
+        for e in r.edges
+        if e.type == "derived_from"
+    )
+    assert any(
+        nodes[e.source_key].statement.startswith("Theorem 1 ")
+        and nodes[e.target_key].statement.startswith("Corollary 16")
+        for e in r.edges
+        if e.type == "derived_from"
+    )
+    assert any(
+        nodes[e.source_key].statement.startswith("Theorem 1 ")
+        and nodes[e.target_key].statement.startswith("Corollary 21")
+        for e in r.edges
+        if e.type == "derived_from"
+    )
+    assert not any(nodes[e.source_key].statement.startswith("Proposition C.1") for e in r.edges)
+    assert targets(r, "Corollary 16") == ["Lemma 2. Normal mode decomposition bound."]
+    assert targets(r, "Theorem 4.") == ["Lemma 2. Normal mode decomposition bound."]
+
+
+def test_proof_implication_and_hypothesis_cues():
+    _, r, _ = result(
+        "Lemma D.4. Trace distance bound.",
+        "Lemma D.9. Polynomial threshold bound.",
+        "Theorem D.5. Main concentration theorem.",
+        "Proof of Theorem D.5. In particular, Lemma D.9 implies small degree. Lemma D.4 and the operational meaning then implies convergence. Moreover, as in Lemma D.9, the error stays bounded. The hypotheses of Lemma D.4 hold. QED.",
+    )
+    deps = set(targets(r, "Theorem D.5."))
+    assert deps == {"Lemma D.4. Trace distance bound.", "Lemma D.9. Polynomial threshold bound."}

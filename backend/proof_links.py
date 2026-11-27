@@ -254,8 +254,17 @@ def calculation_cases(unit):
 
 
 def formalizations(units):
-    """Find parenthetical formalization/restatement pointers in result headings."""
-    guard = re.compile(r"\b(?:not|never|without|except|see also|similar to|unlike)\b", re.I)
+    """Find parenthetical formalization, informal-statement, and restatement pointers in result headings."""
+    guard = re.compile(r"\b(?:not|never|without|except|similar to|unlike)\b", re.I)
+    ext_guard = re.compile(r"(?:\[|\bRef\.|\badapted\s+from\b|\bfrom\s+)", re.I)
+    informal_cue = re.compile(
+        r"\binformal\b[^;)]*(?:[;,]\s*|\s+)(?:see(?:\s+also)?|statement\s+of|version\s+of)\s+(?P<targets>[^;)]+)"
+        r"|\binformal\s+(?:statement|version)\s+of\s+(?P<targets2>[^,;)]+)",
+        re.I,
+    )
+    formal_of_cue = re.compile(r"\bformal\s+(?:statement|version)\s+of\s+(?P<targets>[^,;)]+)", re.I)
+    leading_result = re.compile(rf"^\s*(?P<targets>{_RESULT})\s*(?:,|$)", re.I)
+
     for unit in units:
         if unit.role not in MATH or not unit.label:
             continue
@@ -265,15 +274,86 @@ def formalizations(units):
         paren = header_match["paren"]
         if _HEDGE.search(paren) or guard.search(paren):
             continue
-        cue = _FORMALIZATION_CUE.search(paren)
-        if not cue:
-            continue
-        targets = cue["targets"].strip()
-        if not targets or ("[" in targets and targets.rfind("[") >= 0):
-            continue
         anchors = unit.anchors(0, header_match.end())
-        if anchors:
-            yield unit, targets, anchors
+        if not anchors:
+            continue
+        if cue := _FORMALIZATION_CUE.search(paren):
+            if re.search(r"\bsee\s+also\b", paren, re.I):
+                continue
+            targets = cue["targets"].strip()
+            if targets and not ("[" in targets and targets.rfind("[") >= 0):
+                yield unit, targets, anchors, False
+        elif m_inf := informal_cue.search(paren):
+            targets = (m_inf["targets"] or m_inf["targets2"] or "").strip()
+            if targets and "[" not in targets:
+                yield unit, targets, anchors, False
+        elif m_form := formal_of_cue.search(paren):
+            targets = m_form["targets"].strip()
+            if targets and "[" not in targets:
+                yield unit, targets, anchors, True
+        elif not re.search(r"\bsee\s+also\b", paren, re.I) and not ext_guard.search(paren):
+            if m_lead := leading_result.match(paren):
+                yield unit, m_lead["targets"].strip(), anchors, False
+
+
+_APPENDIX_PROOF_PTR = re.compile(
+    rf"The\s+(?:full\s+|complete\s+)?proof\s+of\s+(?P<goal>{_RESULT})\s+is\s+"
+    r"(?:given|presented|provided|deferred)\s+in\s+(?:the\s+)?(?:Appendix|Section)[^.;]*?;\s*"
+    r"(?:see|specifically)\s+(?P<targets>[^.]+)",
+    re.I,
+)
+_INLINE_PROSE_PROOF = re.compile(
+    rf"^We\s+(?:now\s+)?prove\s+(?P<goal>{_RESULT})(?!\s+in\s+(?:Section|Appendix)\b)",
+    re.I,
+)
+
+
+def appendix_proof_pointers(units, nlp_sentences, *, canonical=None):
+    """Find sentences pointing from a main theorem to supporting appendix results."""
+    canonical = canonical or {}
+    guard = re.compile(r"\b(?:not|never|without|unlike|similar to)\b", re.I)
+    for unit in units:
+        if unit.role in ("section", "bibliography") or canonical.get(unit.id, unit.id) != unit.id:
+            continue
+        for sentence in nlp_sentences.get(unit.id, []):
+            text = sentence["text"].strip()
+            if (
+                not text
+                or sentence["negated"]
+                or sentence["future"]
+                or sentence["contrast"]
+                or _HEDGE.search(text)
+                or guard.search(text)
+            ):
+                continue
+            if match := _APPENDIX_PROOF_PTR.search(text):
+                anchors = unit.anchors(sentence["start"], sentence["end"])
+                if anchors and "[" not in match["targets"]:
+                    yield (
+                        unit,
+                        match["goal"].strip(),
+                        match["targets"].strip(),
+                        anchors,
+                        "The paper points to these formal results for the full proof of the main theorem",
+                    )
+
+
+def inline_prose_proofs(units, *, canonical=None):
+    """Find paragraph units opening with an inline proof narrative ('We prove Theorem X ...')."""
+    canonical = canonical or {}
+    guard = re.compile(r"\b(?:not|never|without)\b", re.I)
+    for unit in units:
+        if unit.role != "paragraph" or canonical.get(unit.id, unit.id) != unit.id or len(unit.text) < 120:
+            continue
+        head = unit.text[:140]
+        if _HEDGE.search(head) or guard.search(head):
+            continue
+        if match := _INLINE_PROSE_PROOF.match(head):
+            if "[" in head[: match.end()]:
+                continue
+            anchors = unit.anchors()[:4]
+            if anchors:
+                yield unit, match["goal"].strip(), anchors
 
 
 def implication_links(units, nlp_sentences, *, canonical=None):

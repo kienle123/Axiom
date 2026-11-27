@@ -6,7 +6,7 @@ from dataclasses import asdict, dataclass, field
 
 from .models import Anchor
 
-CHUNK_VERSION = "structural-chunks-v6"
+CHUNK_VERSION = "structural-chunks-v7"
 LABEL = r"(?:\d+(?:\.\d+)*[a-z]?|[A-Z]\d+(?:\.\d+)*[a-z]?|[A-Z](?:\.\d+)*)"
 _RESULT_KIND = r"Theorems?|Lemmas?|Propositions?|Corollar(?:y|ies)|Claims?"
 MATH = {"theorem", "lemma", "proposition", "corollary", "claim"}
@@ -29,6 +29,34 @@ SECTION = re.compile(
     r"^(?:(?P<appendix>Appendix)\s+(?=[A-Z]\b))?(?P<number>\d+(?:\.\d+)*|[A-Z](?:\.\d+)*)"
     r"(?(appendix):?\s+|\.?\s+)(?P<title>[A-Z][A-Za-z][^=≤≥]{3,95})(?<![.!?;])$"
 )
+ROMAN_SECTION = re.compile(
+    r"^(?P<roman>I|II|III|IV|V|VI|VII|VIII|IX|X|XI|XII)\.\s+(?P<title>[A-Z][^=≤≥]{2,95})(?<![.!?;])$"
+)
+_SECTION_PROSE_LEAD = re.compile(
+    r"^(?:Let|For|Assume|Suppose|Define|Choose|Set|Fix|Consider|Note|Observe|Recall|Lift|Update|Output|Send|Given|Write|Take|Check|Verify|Apply|We|It|This|There|Their|Here|Then|Thus|Hence|Im|Re)\b"
+)
+_SECTION_DANGLING_END = re.compile(
+    r"\b(?:is|are|be|of|the|a|an|to|for|with|and|or|so|if|then|hence|thus)$", re.I
+)
+_SECTION_MATH_CHARS = re.compile(r"[∈∉⊆⊂∪∩←→↦⟨⟩∀∃∑∏∞αβγδεζηθλμπρστφψω√±×·/\\^_{}<>]")
+
+
+def _is_valid_section_heading(
+    text: str, title: str, *, is_appendix: bool = False, in_proof: bool = False
+) -> bool:
+    if re.search(r"\s+\d{1,3}$", text):
+        return False
+    if re.search(r"[.!?]\s+[A-Z]", title):
+        return False
+    if _SECTION_MATH_CHARS.search(title):
+        return False
+    if _SECTION_PROSE_LEAD.match(title) or _SECTION_DANGLING_END.search(title):
+        return False
+    if in_proof and not is_appendix and (len(title) > 65 or "," in title or "(" in title or ")" in title):
+        return False
+    return True
+
+
 EQUATION_END = re.compile(rf"(?s)^(.{{8,}})\(({LABEL})\)\s*[,.;]?$")
 QED = re.compile(r"■|□|∎|\bQED\b|\bQ\.E\.D\.\b")
 REFERENCE_ENTRY = re.compile(r"^\[(?:\d+|[A-Z][\w+.-]*\d{2}[a-z]?)\]\s+[A-Z].{10,}\b(?:19|20)\d{2}\b")
@@ -80,6 +108,9 @@ def structural_units(passages):
     current = None
     section = ""
     scope = "main"
+    roman_sections = False
+    seen_appendix_or_bib = False
+    max_appendix = None
     diagnostics = []
     adjacent_goals = []
 
@@ -130,11 +161,44 @@ def structural_units(passages):
         ):
             flush()
             scope = "bibliography"
+            seen_appendix_or_bib = True
             section = "References"
-        heading = None if EQUATION_END.fullmatch(text.strip()) else SECTION.fullmatch(text.strip())
+        stripped = text.strip()
+        roman_heading = (
+            ROMAN_SECTION.fullmatch(stripped)
+            if len(text) < 110 and not EQUATION_END.fullmatch(stripped)
+            else None
+        )
+        if roman_heading and not _is_valid_section_heading(
+            stripped,
+            roman_heading["title"],
+            is_appendix=False,
+            in_proof=bool(current and current.role == "proof"),
+        ):
+            roman_heading = None
+        if roman_heading:
+            flush()
+            section = stripped
+            roman_sections = True
+            if scope != "bibliography":
+                scope = "main"
+            begin("section")
+            append(p, 0, len(text))
+            flush()
+            continue
+        heading = None if EQUATION_END.fullmatch(stripped) else SECTION.fullmatch(stripped)
+        if heading:
+            explicit_app = bool(heading["appendix"]) or bool(re.search(r"\bappendix\b", stripped, re.I))
+            if not _is_valid_section_heading(
+                stripped,
+                heading["title"],
+                is_appendix=explicit_app,
+                in_proof=bool(current and current.role == "proof"),
+            ):
+                heading = None
         if len(text) < 110 and (
             heading
-            or text.strip().lower()
+            or stripped.lower()
             in (
                 "references",
                 "bibliography",
@@ -146,13 +210,34 @@ def structural_units(passages):
             )
         ):
             flush()
-            section = text.strip()
+            section = stripped
             if re.match(r"(?i)^(references|bibliography)$", section):
                 scope = "bibliography"
+                seen_appendix_or_bib = True
             elif re.match(r"(?i)^(appendix|supplementary)", section) or (
-                heading and heading["number"][0].isalpha()
+                heading and (heading["appendix"] or re.search(r"\bappendix\b", section, re.I))
             ):
-                scope = heading["number"][0] if heading else "appendix"
+                seen_appendix_or_bib = True
+                scope = heading["number"][0] if heading and heading["number"][0].isalpha() else "appendix"
+                if len(scope) == 1 and scope.isalpha():
+                    max_appendix = (
+                        scope if max_appendix is None or ord(scope) > ord(max_appendix) else max_appendix
+                    )
+            elif heading and heading["number"][0].isalpha():
+                letter = heading["number"][0]
+                if roman_sections and not seen_appendix_or_bib:
+                    scope = "main"
+                elif (
+                    seen_appendix_or_bib
+                    or letter == "A"
+                    or (max_appendix and ord(letter) <= ord(max_appendix) + 1)
+                ) and (
+                    letter not in ("I", "V", "X") or (max_appendix and ord(letter) == ord(max_appendix) + 1)
+                ):
+                    scope = letter
+                    max_appendix = (
+                        letter if max_appendix is None or ord(letter) > ord(max_appendix) else max_appendix
+                    )
             begin("section")
             append(p, 0, len(text))
             flush()
@@ -180,6 +265,12 @@ def structural_units(passages):
             if role not in ("proof", "derivation", "experiment"):
                 if not label or not re.match(
                     r"\s*(?:[.:—]|\(|(?:Let|For|Suppose|If|Assume|Every|There|The|Denote|With)\b)", tail
+                ):
+                    continue
+                if tail.lstrip().startswith("(") and re.match(
+                    r"\s*\([^)]*\)\s*(?:(?:then|also|immediately|directly|therefore|thus|hence)\s+)?(?:implies?|gives?|yields?|shows?|proves?|establishes?|guarantees?|applies|holds|bounds?|tells|states|asserts|provides|enables?|is|are|can|will|does|has|have)\b",
+                    tail,
+                    re.I,
                 ):
                     continue
                 if m.start() and not tail.strip(" .:—"):
