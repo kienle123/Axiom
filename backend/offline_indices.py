@@ -5,7 +5,7 @@ import unicodedata
 
 from .chunking import LABEL, Unit
 
-INDICES_VERSION = "offline-indices-v1"
+INDICES_VERSION = "offline-indices-v2"
 
 _LIGATURES = str.maketrans(
     {
@@ -96,6 +96,7 @@ _ALIAS_ROLES = {
     "corollary",
     "claim",
     "concept",
+    "conjecture",
     "hypothesis",
     "assumption",
 }
@@ -154,23 +155,31 @@ def build_alias_index(units: list[dict]) -> list[dict]:
     """Index named results (parenthetical headers and appositives) per unit."""
     entries: list[dict] = []
     seen: set[tuple[str, str]] = set()
+    generic_header = re.compile(
+        r"^(?:Theorem|Lemma|Proposition|Corollary|Claim|Informal|Formal)\b"
+        r"|\b(?:of\s+Ref|formalized\s+in|proved\s+in|see\s+also|adapted\s+from)\b",
+        re.I,
+    )
     for unit in units:
         if unit.get("role") not in _ALIAS_ROLES:
             continue
         text = unit.get("text") or ""
         if not text:
             continue
-        candidates: list[str] = []
+        candidates: list[tuple[str, bool]] = []
         m = _PARENTHETICAL_TITLE.match(text.strip())
         if m:
-            candidates.append(m.group(1))
+            raw_header = re.sub(r"\[[^\]]*\]", "", m.group(1))
+            raw_header = raw_header.split(";")[0].strip()
+            if raw_header and not generic_header.search(raw_header):
+                candidates.append((raw_header, True))
         for pattern in (_APPOSITIVE_ALIAS, _THE_NAMED_RESULT):
             for hit in pattern.finditer(text[:900]):
-                candidates.append(hit.group(1))
+                candidates.append((hit.group(1), False))
         anchors = _unit_anchors(unit)
         if not anchors:
             continue
-        for raw in candidates:
+        for raw, from_header in candidates:
             title = _clean_phrase(raw)
             key = search_normalize(title)
             if not key or len(key) < 4 or key in _STOP_WORDS or len(key.split()) > 6:
@@ -186,6 +195,7 @@ def build_alias_index(units: list[dict]) -> list[dict]:
                     "role": unit["role"],
                     "label": unit.get("label") or "",
                     "page": unit.get("page") or 0,
+                    "from_header": from_header,
                     "anchors": anchors,
                 }
             )

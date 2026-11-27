@@ -425,7 +425,11 @@ def test_conditional_hypothesis_stays_unproved_and_condition_excludes_conclusion
     )
     assert "speedup" not in cor.conditions and cor.conditions.endswith("d >= 3")
     assert any(d["kind"] == "conditional_statement" for d in a["diagnostics"])
-    assert not targets(r, "Corollary 2.")  # Named implicit premise is an explicit remaining limitation.
+    assert targets(r, "Corollary 2.") == [
+        "Conjecture 1 (Anderson transition). A delocalized phase exists above dimension two."
+    ]
+    inferred_edges = [e for e in r.edges if e.source_key == cor.key and e.type == "requires"]
+    assert inferred_edges and "Inferred named-result dependency" in inferred_edges[0].rationale
 
 
 def test_result_statement_does_not_absorb_following_discussion():
@@ -840,3 +844,16 @@ def test_math_results_prioritized_over_definitions_near_node_cap():
     assert any(n.statement.startswith("Theorem 901") for n in r.nodes)
     assert any(n.statement.startswith("Lemma 900") for n in r.nodes)
     assert any(d["kind"] == "node_cap" for d in a["diagnostics"])
+
+
+def test_unique_alias_promoted_and_ambiguous_or_negated_alias_abstain():
+    _, r, _ = result(
+        "Theorem 3.5 (Kotowski–Virág). Correlations decay radially above threshold.",
+        "Theorem 4.1 (Generic Bound). First generic statement.",
+        "Theorem 4.2 (Generic Bound). Second generic statement.",
+        "Theorem 5.0. Target theorem.",
+        "Proof. By the Kotowski-Virag theorem, decay holds. We do not use the Kotowski-Virag theorem elsewhere. Unlike the Generic Bound, decay works here. Using the Generic Bound gives nothing unique. QED.",
+    )
+    assert targets(r, "Theorem 5.0.") == [
+        "Theorem 3.5 (Kotowski–Virág). Correlations decay radially above threshold."
+    ]
