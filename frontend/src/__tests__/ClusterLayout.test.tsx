@@ -1,7 +1,13 @@
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import ClusterCanvas from '../ClusterCanvas';
-import { ClusterSimulation, computeNodeVisuals, resolveClusterMode } from '../clusterLayout';
+import {
+  ClusterSimulation,
+  DEFAULT_CLUSTER_FORCES,
+  computeNodeVisuals,
+  resolveClusterMode,
+} from '../clusterLayout';
 import type { GraphEdge, GraphNode } from '../types';
 
 function makeNode(id: string, type: GraphNode['type'], statement = id): GraphNode {
@@ -105,7 +111,46 @@ describe('clusterLayout & ClusterCanvas', () => {
     expect(Number.isFinite(simHub.byId.get('iso')!.y)).toBe(true);
   });
 
-  it('mounts ClusterCanvas gracefully in jsdom without throwing when 2D context is unavailable', () => {
+  it('adjusts spacing dynamically with setForces and wraps isolated nodes radially rather than in a flat row', () => {
+    const thm = makeNode('thm', 'theorem', 'Theorem 1.');
+    const l1 = makeNode('l1', 'lemma', 'Lemma 1.');
+    const l2 = makeNode('l2', 'lemma', 'Lemma 2.');
+    const l3 = makeNode('l3', 'lemma', 'Lemma 3.');
+    const isoA = makeNode('isoA', 'concept', 'Concept A.');
+    const isoB = makeNode('isoB', 'concept', 'Concept B.');
+    const isoC = makeNode('isoC', 'concept', 'Concept C.');
+    const shortA = makeNode('shortA', 'claim', 'Short island claim A.');
+    const shortB = makeNode('shortB', 'claim', 'Short island claim B.');
+    const nodes = [thm, l1, l2, l3, isoA, isoB, isoC, shortA, shortB];
+    const edges: GraphEdge[] = [
+      { id: 'e1', source: 'thm', target: 'l1', type: 'requires', rationale: 'explicit' },
+      { id: 'e2', source: 'thm', target: 'l2', type: 'requires', rationale: 'explicit' },
+      { id: 'e3', source: 'thm', target: 'l3', type: 'requires', rationale: 'explicit' },
+      { id: 'e4', source: 'shortA', target: 'shortB', type: 'requires', rationale: 'explicit' },
+    ];
+    const visuals = computeNodeVisuals(nodes, edges, 'hub');
+    const sim = new ClusterSimulation(nodes, edges, visuals, 'hub');
+    sim.warm(130);
+
+    // Measure average edge length at default vs. stretched forces.
+    const edgeDist = () => {
+      const a = sim.byId.get('thm')!;
+      const b = sim.byId.get('l1')!;
+      return Math.hypot(b.x - a.x, b.y - a.y);
+    };
+    const compactDist = edgeDist();
+
+    sim.setForces({ ...DEFAULT_CLUSTER_FORCES, separation: 2.2, linkLength: 260, centerGravity: 0.25 });
+    sim.warm(120);
+    expect(edgeDist()).toBeGreaterThan(compactDist + 40);
+
+    // Isolated nodes wrap around rather than collapsing onto one horizontal Y shelf.
+    const isoYs = [isoA, isoB, isoC].map((n) => sim.byId.get(n.id)!.y);
+    expect(Math.max(...isoYs) - Math.min(...isoYs)).toBeGreaterThan(40);
+  });
+
+  it('mounts ClusterCanvas gracefully and opens live Obsidian-style force sliders', async () => {
+    const user = userEvent.setup();
     const n1 = makeNode('n1', 'theorem', 'Theorem 1.');
     const n2 = makeNode('n2', 'lemma', 'Lemma 1.');
     render(
@@ -126,5 +171,11 @@ describe('clusterLayout & ClusterCanvas', () => {
     expect(screen.getByLabelText('Interactive knowledge cluster canvas')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Zoom in' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Center selected node' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Graph physics settings' }));
+    expect(screen.getByLabelText('Node separation')).toBeInTheDocument();
+    expect(screen.getByLabelText('Link length')).toBeInTheDocument();
+    expect(screen.getByLabelText('Center gravity')).toBeInTheDocument();
+    expect(screen.getByLabelText('Flow bias')).toBeInTheDocument();
   });
 });

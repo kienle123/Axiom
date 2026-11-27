@@ -4,6 +4,20 @@ import type { GraphEdge, GraphNode } from './types';
 export type ClusterGravityMode = 'flow' | 'hub';
 export type GraphViewStyle = 'flow' | 'hub' | 'grid' | 'cards';
 
+export type ClusterForceSettings = {
+  separation: number;
+  linkLength: number;
+  centerGravity: number;
+  flowBias: number;
+};
+
+export const DEFAULT_CLUSTER_FORCES: ClusterForceSettings = {
+  separation: 1.25,
+  linkLength: 145,
+  centerGravity: 0.35,
+  flowBias: 0.45,
+};
+
 export type NodeVisual = {
   id: string;
   tier: 1 | 2 | 3;
@@ -27,12 +41,11 @@ export type SimNode = {
   radius: number;
   depth: number;
   component: number;
+  componentSize: number;
   degree: number;
   tier: 1 | 2 | 3;
   isolated: boolean;
   pinned: boolean;
-  targetX: number;
-  targetY: number;
 };
 
 const TIER1_COMMON = new Set<GraphNode['type']>([
@@ -65,6 +78,8 @@ const THEORY_HEAVY_TYPES = new Set<GraphNode['type']>([
   'proof',
   'derivation',
 ]);
+
+const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 
 function hash01(input: string, salt = 0): number {
   let h = (2166136261 ^ salt) >>> 0;
@@ -244,6 +259,8 @@ export class ClusterSimulation {
   readonly byId = new Map<string, SimNode>();
   readonly edges: { source: SimNode; target: SimNode }[] = [];
   readonly mode: ClusterGravityMode;
+  private forces: ClusterForceSettings;
+  private meanDepth: number;
   private dragId: string | null = null;
   alpha = 1;
 
@@ -253,8 +270,10 @@ export class ClusterSimulation {
     visuals: Map<string, NodeVisual>,
     mode: ClusterGravityMode,
     savedPositions?: Record<string, { x: number; y: number }>,
+    forces: ClusterForceSettings = DEFAULT_CLUSTER_FORCES,
   ) {
     this.mode = mode;
+    this.forces = { ...forces };
     const activeIds = new Set(graphNodes.map((n) => n.id));
     const sciEdges = graphEdges.filter(
       (e) =>
@@ -295,7 +314,7 @@ export class ClusterSimulation {
       components.push(members);
     }
 
-    // Order connected components largest first so the primary argument anchors near center.
+    // Order connected components largest first so major clusters anchor the center.
     const orderIdx = components
       .map((members, idx) => ({ idx, size: members.length }))
       .sort((a, b) => b.size - a.size)
@@ -306,40 +325,39 @@ export class ClusterSimulation {
     let depthSum = 0;
     let depthCount = 0;
     for (const n of graphNodes) {
-      if (n.type !== 'source' && adj.has(n.id)) {
+      const cidOld = compOf.get(n.id);
+      const cidNew = cidOld !== undefined ? remapComp.get(cidOld) : undefined;
+      if (cidNew !== undefined && orderedComponents[cidNew].length >= 3) {
         depthSum += visuals.get(n.id)?.depth ?? 0;
         depthCount++;
       }
     }
-    const meanDepth = depthCount ? depthSum / depthCount : 0;
+    this.meanDepth = depthCount ? depthSum / depthCount : 0;
 
-    // Assign clean initial centroids per component.
+    // Seed component centroids: main clusters near center, short islands wrapped radially outside.
+    const mainComponents = orderedComponents.filter((m, idx) => m.length >= 4 || idx === 0);
+    const coreRadius = Math.max(240, Math.sqrt(mainComponents.reduce((s, m) => s + m.length, 0)) * 78);
     const compCenter = new Map<number, { x: number; y: number }>();
-    if (mode === 'flow') {
-      const bandOffsets: number[] = [];
-      for (let i = 0; i < orderedComponents.length; i++) {
-        if (i === 0) bandOffsets.push(0);
-        else {
-          const sign = i % 2 === 1 ? -1 : 1;
-          const step = Math.ceil(i / 2);
-          bandOffsets.push(sign * step * 155);
-        }
-      }
-      orderedComponents.forEach((_, cid) => compCenter.set(cid, { x: 0, y: bandOffsets[cid] }));
-    } else {
-      const ringRadius = Math.max(250, orderedComponents.length * 85);
-      orderedComponents.forEach((members, cid) => {
+
+    let spiralSlot = 0;
+    orderedComponents.forEach((members, cid) => {
+      const isMain = members.length >= 4 || cid === 0;
+      if (isMain) {
         if (cid === 0) {
           compCenter.set(cid, { x: 0, y: 0 });
         } else {
-          const angle = ((cid - 1) / Math.max(1, orderedComponents.length - 1)) * Math.PI * 2 - Math.PI / 2;
-          const r = ringRadius + Math.sqrt(members.length) * 18;
+          const angle = ((cid - 1) / Math.max(1, mainComponents.length - 1)) * Math.PI * 2 - Math.PI / 2;
+          const r = 170 + Math.sqrt(members.length) * 32;
           compCenter.set(cid, { x: Math.cos(angle) * r, y: Math.sin(angle) * r });
         }
-      });
-    }
+      } else {
+        const angle = spiralSlot * GOLDEN_ANGLE;
+        const r = coreRadius + 55 + Math.sqrt(spiralSlot) * 58;
+        compCenter.set(cid, { x: Math.cos(angle) * r, y: Math.sin(angle) * r });
+        spiralSlot++;
+      }
+    });
 
-    // Track component hub ranking in hub mode.
     const compRank = new Map<string, number>();
     orderedComponents.forEach((members) => {
       const sorted = [...members].sort((a, b) => {
@@ -352,15 +370,6 @@ export class ClusterSimulation {
       sorted.forEach((id, idx) => compRank.set(id, idx));
     });
 
-    const isolatedNodes = graphNodes.filter((n) => n.type !== 'source' && !adj.has(n.id));
-    const maxFlowY =
-      mode === 'flow'
-        ? Math.max(180, Math.ceil(orderedComponents.length / 2) * 165 + 140)
-        : Math.max(320, orderedComponents.length * 95 + 180);
-
-    let isoIdx = 0;
-    const isoCols = Math.max(4, Math.ceil(Math.sqrt(Math.max(1, isolatedNodes.length)) * 1.6));
-
     for (const node of graphNodes) {
       const vis = visuals.get(node.id);
       const radius = vis?.radius ?? 14;
@@ -370,63 +379,53 @@ export class ClusterSimulation {
       const isolated = node.type === 'source' || !adj.has(node.id);
       const oldCid = compOf.get(node.id);
       const cid = oldCid !== undefined ? (remapComp.get(oldCid) ?? -1) : -1;
+      const componentSize = cid >= 0 ? orderedComponents[cid].length : 1;
 
-      const jx = (hash01(node.id, 1) - 0.5) * 46;
-      const jy = (hash01(node.id, 2) - 0.5) * 46;
+      const jx = (hash01(node.id, 1) - 0.5) * 48;
+      const jy = (hash01(node.id, 2) - 0.5) * 48;
 
-      let targetX: number;
-      let targetY: number;
-      if (node.type === 'source') {
-        targetX = -380;
-        targetY = 0;
-      } else if (isolated) {
-        if (mode === 'flow') {
-          const col = isoIdx % isoCols;
-          const row = Math.floor(isoIdx / isoCols);
-          targetX = (col - (isoCols - 1) / 2) * 115 + jx * 0.25;
-          targetY = maxFlowY + row * 72 + jy * 0.2;
-        } else {
-          const angle = (isoIdx / Math.max(1, isolatedNodes.length)) * Math.PI * 2;
-          const r = maxFlowY + 60 + Math.floor(isoIdx / 18) * 58;
-          targetX = Math.cos(angle) * r;
-          targetY = Math.sin(angle) * r;
-        }
-        isoIdx++;
+      let initX: number;
+      let initY: number;
+      if (isolated) {
+        const angle = spiralSlot * GOLDEN_ANGLE;
+        const r = coreRadius + 75 + Math.sqrt(spiralSlot) * 54;
+        initX = Math.cos(angle) * r + jx * 0.4;
+        initY = Math.sin(angle) * r + jy * 0.4;
+        spiralSlot++;
       } else {
         const center = compCenter.get(cid) ?? { x: 0, y: 0 };
-        if (mode === 'flow') {
-          targetX = (depth - meanDepth) * 155;
-          targetY = center.y;
+        if (componentSize <= 3) {
+          const angle = hash01(node.id, 3) * Math.PI * 2;
+          const localOrbit = 28 + (compRank.get(node.id) ?? 0) * 26;
+          initX = center.x + Math.cos(angle) * localOrbit;
+          initY = center.y + Math.sin(angle) * localOrbit;
+        } else if (mode === 'flow') {
+          initX = center.x + (depth - this.meanDepth) * (this.forces.linkLength * 1.15) + jx;
+          initY = center.y + jy * 2.2;
         } else {
           const rank = compRank.get(node.id) ?? 0;
-          if (rank === 0) {
-            targetX = center.x;
-            targetY = center.y;
-          } else {
-            const angle = hash01(node.id, 3) * Math.PI * 2;
-            const orbit = 58 + Math.sqrt(rank) * 26;
-            targetX = center.x + Math.cos(angle) * orbit;
-            targetY = center.y + Math.sin(angle) * orbit;
-          }
+          const angle = hash01(node.id, 3) * Math.PI * 2;
+          const orbit = rank === 0 ? 12 : 64 + Math.sqrt(rank) * 34;
+          initX = center.x + Math.cos(angle) * orbit;
+          initY = center.y + Math.sin(angle) * orbit;
         }
       }
 
       const saved = savedPositions?.[node.id];
       const simNode: SimNode = {
         id: node.id,
-        x: saved ? saved.x : targetX + jx,
-        y: saved ? saved.y : targetY + jy,
+        x: saved ? saved.x : initX,
+        y: saved ? saved.y : initY,
         vx: 0,
         vy: 0,
         radius,
         depth,
         component: cid,
+        componentSize,
         degree,
         tier,
         isolated,
         pinned: false,
-        targetX,
-        targetY,
       };
       this.nodes.push(simNode);
       this.byId.set(node.id, simNode);
@@ -441,6 +440,11 @@ export class ClusterSimulation {
     if (savedPositions && Object.keys(savedPositions).length >= Math.max(1, this.nodes.length - 1)) {
       this.alpha = 0.01;
     }
+  }
+
+  setForces(next: ClusterForceSettings): void {
+    this.forces = { ...next };
+    this.reheat(0.45);
   }
 
   reheat(targetAlpha = 0.35): void {
@@ -476,7 +480,7 @@ export class ClusterSimulation {
     this.reheat(0.18);
   }
 
-  warm(ticks = 115): void {
+  warm(ticks = 130): void {
     for (let i = 0; i < ticks; i++) {
       this.step();
       if (this.alpha < 0.004) break;
@@ -494,8 +498,12 @@ export class ClusterSimulation {
     const indexById = new Map<string, number>();
     for (let i = 0; i < len; i++) indexById.set(ns[i].id, i);
 
-    // Pairwise Coulomb repulsion + soft non-overlap collision force.
-    const repulseK = this.mode === 'hub' ? 1850 : 1650;
+    // Pairwise Coulomb repulsion + soft collision separation scaled by separation slider.
+    const sep = Math.max(0.4, this.forces.separation);
+    const repulseK = 4600 * sep;
+    const maxDist = 680 * Math.sqrt(sep);
+    const minSepPad = 42 * sep;
+
     for (let i = 0; i < len; i++) {
       const a = ns[i];
       for (let j = i + 1; j < len; j++) {
@@ -512,15 +520,13 @@ export class ClusterSimulation {
         const ux = dx / dist;
         const uy = dy / dist;
 
-        // Connected components repel slightly less internally so clusters stay recognizable.
         const sameCluster = !a.isolated && a.component >= 0 && a.component === b.component;
-        const charge = (sameCluster ? 0.85 : 1.05) * repulseK;
-        const maxDist = 420;
-        let force = dist < maxDist ? charge / (d2 + 120) : 0;
+        const charge = (sameCluster ? 0.92 : 1.05) * repulseK;
+        let force = dist < maxDist ? charge / (d2 + 160) : 0;
 
-        const minSep = a.radius + b.radius + (a.isolated && b.isolated ? 38 : 30);
+        const minSep = a.radius + b.radius + minSepPad;
         if (dist < minSep) {
-          force += (minSep - dist) * 0.48;
+          force += (minSep - dist) * 0.42;
         }
 
         fx[i] -= ux * force;
@@ -530,9 +536,8 @@ export class ClusterSimulation {
       }
     }
 
-    // Spring attraction along semantic edges (elastic Obsidian drag behavior).
-    const restBase = this.mode === 'hub' ? 68 : 78;
-    const springK = 0.092;
+    // Spring attraction along semantic edges governed by linkLength slider.
+    const springK = 0.058;
     for (const edge of this.edges) {
       const i = indexById.get(edge.source.id);
       const j = indexById.get(edge.target.id);
@@ -542,7 +547,7 @@ export class ClusterSimulation {
       const dx = b.x - a.x;
       const dy = b.y - a.y;
       const dist = Math.hypot(dx, dy) || 1;
-      const rest = restBase + a.radius + b.radius;
+      const rest = this.forces.linkLength + a.radius + b.radius;
       const pull = (dist - rest) * springK;
       const ux = dx / dist;
       const uy = dy / dist;
@@ -552,7 +557,7 @@ export class ClusterSimulation {
       fy[j] -= uy * pull;
     }
 
-    // Component centroids for hub cohesion.
+    // Component centroids for cohesive clusters (both main hubs and short islands).
     const compSumX = new Map<number, number>();
     const compSumY = new Map<number, number>();
     const compCount = new Map<number, number>();
@@ -563,29 +568,47 @@ export class ClusterSimulation {
       compCount.set(n.component, (compCount.get(n.component) ?? 0) + 1);
     }
 
-    // Mode-specific gravity.
+    // Universal Obsidian-style radial gravity + optional flow bias for connected arguments.
+    const grav = this.forces.centerGravity;
+    const flowBias = this.forces.flowBias;
+
     for (let i = 0; i < len; i++) {
       const n = ns[i];
       if (n.isolated) {
-        fx[i] += (n.targetX - n.x) * 0.04;
-        fy[i] += (n.targetY - n.y) * 0.04;
+        // Isolated singletons orbit freely around the main graph via gentle radial gravity + repulsion.
+        const gIso = 0.01 * grav;
+        fx[i] += -n.x * gIso;
+        fy[i] += -n.y * gIso;
         continue;
       }
+
+      const count = compCount.get(n.component) ?? 1;
+      const cx = (compSumX.get(n.component) ?? 0) / count;
+      const cy = (compSumY.get(n.component) ?? 0) / count;
+
+      if (n.componentSize <= 3) {
+        // Short islands stay tight internally and wrap smoothly around the main graph without rigid lanes.
+        const gShort = 0.013 * grav;
+        fx[i] += (cx - n.x) * 0.012 + -n.x * gShort;
+        fy[i] += (cy - n.y) * 0.012 + -n.y * gShort;
+        continue;
+      }
+
       if (this.mode === 'flow') {
-        fx[i] += (n.targetX - n.x) * 0.045;
-        fy[i] += (n.targetY - n.y) * 0.012;
+        const gMain = 0.015 * grav;
+        const targetX = (n.depth - this.meanDepth) * (this.forces.linkLength * 1.15);
+        fx[i] += (targetX - n.x) * (0.042 * flowBias) + -n.x * gMain;
+        fy[i] += (cy - n.y) * 0.008 + -n.y * gMain;
       } else {
-        const count = compCount.get(n.component) ?? 1;
-        const cx = (compSumX.get(n.component) ?? 0) / count;
-        const cy = (compSumY.get(n.component) ?? 0) / count;
-        const cohesion = n.tier === 1 ? 0.032 : n.tier === 2 ? 0.019 : 0.012;
-        fx[i] += (cx - n.x) * cohesion + -n.x * 0.008;
-        fy[i] += (cy - n.y) * cohesion + -n.y * 0.008;
+        const gHub = (n.tier === 1 ? 0.026 : 0.018) * grav;
+        const cohesion = n.tier === 1 ? 0.024 : 0.014;
+        fx[i] += (cx - n.x) * cohesion + -n.x * gHub;
+        fy[i] += (cy - n.y) * cohesion + -n.y * gHub;
       }
     }
 
     const damping = 0.84;
-    const stepScale = Math.max(0.22, Math.min(1, this.alpha * 1.45));
+    const stepScale = Math.max(0.25, Math.min(1, this.alpha * 1.5));
     for (let i = 0; i < len; i++) {
       const n = ns[i];
       if (n.pinned) continue;
@@ -604,7 +627,7 @@ export class ClusterSimulation {
     if (this.dragId) {
       this.alpha = Math.max(this.alpha * 0.992, 0.24);
     } else {
-      this.alpha *= 0.984;
+      this.alpha *= 0.985;
     }
     return this.alpha >= 0.004 || Boolean(this.dragId);
   }
@@ -622,10 +645,10 @@ export class ClusterSimulation {
     let minY = Infinity;
     let maxY = -Infinity;
     for (const n of this.nodes) {
-      minX = Math.min(minX, n.x - n.radius - 50);
-      maxX = Math.max(maxX, n.x + n.radius + 50);
-      minY = Math.min(minY, n.y - n.radius - 36);
-      maxY = Math.max(maxY, n.y + n.radius + 48);
+      minX = Math.min(minX, n.x - n.radius - 54);
+      maxX = Math.max(maxX, n.x + n.radius + 54);
+      minY = Math.min(minY, n.y - n.radius - 40);
+      maxY = Math.max(maxY, n.y + n.radius + 52);
     }
     return { minX, maxX, minY, maxY };
   }

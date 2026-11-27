@@ -6302,6 +6302,55 @@ h1 {
   background: #edf3e7;
   color: #2f4c31;
 }
+.cluster-controls button.active {
+  background: #355d48;
+  color: #fff;
+}
+.cluster-forces-popover {
+  position: absolute;
+  bottom: 12px;
+  left: 50px;
+  z-index: 6;
+  min-width: 224px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid #d9e2d2;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 6px 20px rgba(35, 59, 46, 0.12);
+  backdrop-filter: blur(6px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cluster-forces-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.75rem;
+  color: #364e3e;
+}
+.cluster-force-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 0.72rem;
+  color: #5b6e56;
+}
+.cluster-force-row > span {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.cluster-force-row strong {
+  font-weight: 600;
+  color: #2f4c31;
+}
+.cluster-force-row input[type='range'] {
+  width: 100%;
+  accent-color: #355d48;
+  cursor: pointer;
+}
 
 .react-flow__node {
   transition: opacity 0.16s ease;

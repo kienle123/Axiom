@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Viewport } from '@xyflow/react';
-import { Crosshair, Maximize2, Minus, Plus } from 'lucide-react';
+import { Crosshair, Maximize2, Minus, Plus, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import {
   ClusterSimulation,
   computeNodeVisuals,
+  DEFAULT_CLUSTER_FORCES,
   edgeGeometry,
+  type ClusterForceSettings,
   type ClusterGravityMode,
 } from './clusterLayout';
 import { dependency, flowLabel } from './graphNavigation';
@@ -27,6 +29,36 @@ type ClusterCanvasProps = {
 };
 
 type Camera = { x: number; y: number; zoom: number };
+
+const FORCES_STORAGE_KEY = 'axiom.cluster.forces';
+
+function loadForces(): ClusterForceSettings {
+  try {
+    const raw = localStorage.getItem(FORCES_STORAGE_KEY);
+    if (!raw) return DEFAULT_CLUSTER_FORCES;
+    const parsed = JSON.parse(raw) as Partial<ClusterForceSettings>;
+    return {
+      separation:
+        typeof parsed.separation === 'number'
+          ? Math.max(0.4, Math.min(3.0, parsed.separation))
+          : DEFAULT_CLUSTER_FORCES.separation,
+      linkLength:
+        typeof parsed.linkLength === 'number'
+          ? Math.max(60, Math.min(300, parsed.linkLength))
+          : DEFAULT_CLUSTER_FORCES.linkLength,
+      centerGravity:
+        typeof parsed.centerGravity === 'number'
+          ? Math.max(0.05, Math.min(1.0, parsed.centerGravity))
+          : DEFAULT_CLUSTER_FORCES.centerGravity,
+      flowBias:
+        typeof parsed.flowBias === 'number'
+          ? Math.max(0, Math.min(1.0, parsed.flowBias))
+          : DEFAULT_CLUSTER_FORCES.flowBias,
+    };
+  } catch {
+    return DEFAULT_CLUSTER_FORCES;
+  }
+}
 
 function clampZoom(z: number): number {
   return Math.max(0.22, Math.min(2.6, z));
@@ -86,6 +118,10 @@ export default function ClusterCanvas({
 }: ClusterCanvasProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [forces, setForces] = useState<ClusterForceSettings>(loadForces);
+  const [forcesOpen, setForcesOpen] = useState(false);
+  const forcesRef = useRef(forces);
+  forcesRef.current = forces;
 
   const visuals = useMemo(
     () => computeNodeVisuals(graph.nodes, graph.edges, mode),
@@ -422,8 +458,15 @@ export default function ClusterCanvas({
 
   // Rebuild simulation cleanly when graph topology or gravity mode changes.
   useEffect(() => {
-    const sim = new ClusterSimulation(graph.nodes, graph.edges, visuals, mode, memoryRef.current.positions);
-    sim.warm(memoryRef.current.positions ? 8 : 115);
+    const sim = new ClusterSimulation(
+      graph.nodes,
+      graph.edges,
+      visuals,
+      mode,
+      memoryRef.current.positions,
+      forcesRef.current,
+    );
+    sim.warm(memoryRef.current.positions ? 8 : 130);
     simRef.current = sim;
     memoryRef.current.positions = sim.positionsSnapshot();
 
@@ -650,6 +693,20 @@ export default function ClusterCanvas({
     scheduleDraw();
   };
 
+  const updateForces = (patch: Partial<ClusterForceSettings>) => {
+    setForces((prev) => {
+      const next = { ...prev, ...patch };
+      try {
+        localStorage.setItem(FORCES_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage restrictions.
+      }
+      simRef.current?.setForces(next);
+      scheduleDraw();
+      return next;
+    });
+  };
+
   return (
     <div className="cluster-canvas-wrap" ref={wrapRef}>
       <canvas
@@ -688,7 +745,91 @@ export default function ClusterCanvas({
             <Crosshair size={13} />
           </button>
         )}
+        <button
+          type="button"
+          className={forcesOpen ? 'active' : ''}
+          aria-expanded={forcesOpen}
+          onClick={() => setForcesOpen((open) => !open)}
+          title="Graph physics settings"
+          aria-label="Graph physics settings"
+        >
+          <SlidersHorizontal size={13} />
+        </button>
       </div>
+      {forcesOpen && (
+        <div className="cluster-forces-popover" role="region" aria-label="Graph force controls">
+          <div className="cluster-forces-head">
+            <strong>Cluster forces</strong>
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => updateForces(DEFAULT_CLUSTER_FORCES)}
+              title="Reset force settings"
+            >
+              <RotateCcw size={11} />
+              Reset
+            </button>
+          </div>
+          <label className="cluster-force-row">
+            <span>
+              Node separation <strong>{forces.separation.toFixed(2)}×</strong>
+            </span>
+            <input
+              type="range"
+              aria-label="Node separation"
+              min={0.4}
+              max={3.0}
+              step={0.05}
+              value={forces.separation}
+              onChange={(e) => updateForces({ separation: Number(e.target.value) })}
+            />
+          </label>
+          <label className="cluster-force-row">
+            <span>
+              Link length <strong>{Math.round(forces.linkLength)} px</strong>
+            </span>
+            <input
+              type="range"
+              aria-label="Link length"
+              min={60}
+              max={300}
+              step={5}
+              value={forces.linkLength}
+              onChange={(e) => updateForces({ linkLength: Number(e.target.value) })}
+            />
+          </label>
+          <label className="cluster-force-row">
+            <span>
+              Center gravity <strong>{forces.centerGravity.toFixed(2)}</strong>
+            </span>
+            <input
+              type="range"
+              aria-label="Center gravity"
+              min={0.05}
+              max={1.0}
+              step={0.05}
+              value={forces.centerGravity}
+              onChange={(e) => updateForces({ centerGravity: Number(e.target.value) })}
+            />
+          </label>
+          {mode === 'flow' && (
+            <label className="cluster-force-row">
+              <span>
+                Flow bias <strong>{forces.flowBias.toFixed(2)}</strong>
+              </span>
+              <input
+                type="range"
+                aria-label="Flow bias"
+                min={0}
+                max={1.0}
+                step={0.05}
+                value={forces.flowBias}
+                onChange={(e) => updateForces({ flowBias: Number(e.target.value) })}
+              />
+            </label>
+          )}
+        </div>
+      )}
     </div>
   );
 }

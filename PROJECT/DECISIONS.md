@@ -57,3 +57,6 @@ Last updated: 2026-11-27
 2. **Gravity variant by paper kind:**
    - **Flow-biased cluster (`Flow`):** Default for theory/proof/derivation papers — organic clusters with a gentle upstream-to-downstream dependency bias.
    - **Topic hub (`Hub`):** Default for experimental and mixed papers — radial component clusters anchored around central `experimental_claim` / `experiment` / `hypothesis` hubs without forced left-to-right lean.
+3. **Interactive physics tuning & radial wrapping (User follow-up, 2026-11-27):**
+   - Expose Obsidian-style live sliders (`Node separation`, `Link length`, `Center gravity`, `Flow bias`) directly on the cluster canvas with airier default spacing.
+   - Remove rigid isolated-node shelves/lanes so isolated nodes and short islands wrap smoothly around the main graph via universal radial gravity + repulsion.
