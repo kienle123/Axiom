@@ -17,8 +17,9 @@ _PROOF_LOCATION = re.compile(
 )
 _RESULT_LIST = rf"{_RESULT}(?:(?:,\s*(?:and\s+)?|\s+and\s+){_RESULT})*"
 _SYNTHESIS = re.compile(
-    rf"(?:^|(?<=[.!?])\s+)We (?:specialize|combine) (?P<input>{_RESULT_LIST})"
-    rf"(?: from section \d+(?:\.\d+)*)? to (?:prove|derive|obtain) (?P<output>{_RESULT_LIST})"
+    rf"(?:^|(?<=[.!?])\s+)(?:In particular,\s+)?We (?:specialize|combine) (?P<input>{_RESULT_LIST})"
+    rf"(?:\s+with\s+(?P<input2>[^;]{{1,180}}?))?"
+    rf"(?: from section \d+(?:\.\d+)*)? to (?:prove|derive|obtain|establish) (?P<output>{_RESULT_LIST})"
     r"(?=[.!?](?:\s|$)|$)",
     re.I,
 )
@@ -66,7 +67,7 @@ _TOGETHER_COMPOSITION = re.compile(
     re.I,
 )
 _COMPLETES_PROOF = re.compile(
-    rf"\b(?:This|Which)\s+(?:completes|concludes|finishes)\s+the\s+proof\s+of\s+(?P<done>{_RESULT_LIST})(?=\s|[.,;:)]|$)",
+    rf"\b(?:(?:This|Which)\s+(?:completes|concludes|finishes)\s+the\s+proof\s+of|proving)\s+(?P<done>{_RESULT_LIST})(?=\s|[.,;:)]|$)",
     re.I,
 )
 
@@ -170,7 +171,8 @@ def syntheses(units):
         for part in unit.parts:
             for m in _SYNTHESIS.finditer(part["quote"]):
                 anchor = unit.anchors(offset + m.start(), offset + m.end())
-                yield unit, offset + m.start(), m[0].strip(), anchor, m["input"], m["output"]
+                premises = f"{m['input']} {m['input2']}" if m["input2"] else m["input"]
+                yield unit, offset + m.start(), m[0].strip(), anchor, premises, m["output"]
             offset += len(part["quote"]) + 1
 
 

@@ -6,7 +6,7 @@ from dataclasses import asdict, dataclass, field
 
 from .models import Anchor
 
-CHUNK_VERSION = "structural-chunks-v7"
+CHUNK_VERSION = "structural-chunks-v8"
 LABEL = r"(?:\d+(?:\.\d+)*[a-z]?|[A-Z]\d+(?:\.\d+)*[a-z]?|[A-Z](?:\.\d+)*)"
 _RESULT_KIND = r"Theorems?|Lemmas?|Propositions?|Corollar(?:y|ies)|Claims?"
 MATH = {"theorem", "lemma", "proposition", "corollary", "claim"}
@@ -251,7 +251,7 @@ def structural_units(passages):
             current
             and current.role in MATH | {"conjecture"}
             and re.match(
-                r"^(?:This result follows|It is |It might |We now |To compare |For completeness,|The use of |The proof of |To remind the reader|As the |Following the |If this conjecture )",
+                r"^(?:This result follows|It is |It might |We now |We combine |We specialize |We note that |In particular,|Together with |Here, we |Next, we |Finally,|To compare |For completeness,|The use of |The proof of |To remind the reader|As the |Following the |If this conjecture )",
                 text,
             )
             and current.text.rstrip().endswith((".", ")"))
@@ -318,6 +318,32 @@ def structural_units(passages):
             if current and current.role == "proof" and QED.search(text):
                 flush()
     flush()
+    downgraded = set()
+    for idx, unit in enumerate(units):
+        if unit.role != "proof" or not unit.goal or len(unit.text) >= 180 or QED.search(unit.text):
+            continue
+        checked = 0
+        for nxt in units[idx + 1 :]:
+            if nxt.role == "section":
+                continue
+            checked += 1
+            if (
+                nxt.role == "proof"
+                and nxt.scope == unit.scope
+                and nxt.page - unit.page <= 1
+                and nxt.goal_kind == unit.goal_kind
+                and (nxt.goal or "").lower() == unit.goal.lower()
+                and nxt.extra_goals == unit.extra_goals
+            ):
+                unit.role = "paragraph"
+                unit.label = ""
+                unit.goal = None
+                unit.goal_kind = None
+                unit.extra_goals = []
+                downgraded.add(id(unit))
+                break
+            if checked >= 2:
+                break
     for unit in units:
         token = "|".join(f"{p['passage_id']}:{p['start']}:{p['end']}" for p in unit.parts)
         unit.id = hashlib.sha256((CHUNK_VERSION + unit.role + token).encode()).hexdigest()[:24]
@@ -332,7 +358,8 @@ def structural_units(passages):
                 }
             )
     for proof, result in adjacent_goals:
-        proof.goal_unit_id = result.id
+        if id(proof) not in downgraded:
+            proof.goal_unit_id = result.id
     nested = []
     for parent in units:
         if parent.role in ("bibliography", "section", "equation"):
@@ -357,9 +384,15 @@ def retrieval_chunks(units, max_chars=2400):
         while offset < len(text):
             end = min(offset + max_chars, len(text))
             if end < len(text):
-                boundary = text.rfind(" ", offset + max_chars // 2, end)
-                if boundary > offset:
-                    end = boundary
+                half = offset + max_chars // 2
+                segment = text[half:end]
+                sent_matches = list(re.finditer(r"[.!?]\s+(?=[A-Z0-9(\[])", segment))
+                if sent_matches:
+                    end = half + sent_matches[-1].start() + 1
+                else:
+                    boundary = text.rfind(" ", half, end)
+                    if boundary > offset:
+                        end = boundary
             body = text[offset:end]
             identity = hashlib.sha256(f"{unit.id}:{offset}:{end}".encode()).hexdigest()[:24]
             chunks.append(

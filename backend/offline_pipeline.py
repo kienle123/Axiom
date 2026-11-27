@@ -25,7 +25,7 @@ from .proof_links import (
     syntheses,
 )
 
-PIPELINE_VERSION = "cpu-structure-v13"
+PIPELINE_VERSION = "cpu-structure-v14"
 REFERENCE = re.compile(
     r"\b(?P<kind>Theorems?|Lemmas?|Propositions?|Corollar(?:y|ies)|Claims?|Definitions?|Assumptions?|Equations?|Eqns?\.|Eqs?\.)(?:\s+\(?|\s*\()(?P<label>"
     + LABEL
@@ -315,24 +315,28 @@ def analyze(passages, profile="auto"):
         targets = [resolve(ref["kind"], ref["label"], source)[0] for ref in refs]
         return list(dict.fromkeys(target.id if target else None for target in targets))
 
-    for unit in units:
-        if (
-            unit.role
-            in (*MATH, "definition", "assumption", "conjecture", "proof", "derivation", "experiment")
-            and canonical.get(unit.id, unit.id) == unit.id
-        ):
-            notes = "Role follows an explicit source heading."
-            text = None
-            anchors = None
-            if unit.id in copies:
-                text = " ".join(p["quote"] for p in statement_parts(unit))
-                anchors = unit.anchors(end=len(text)) + [copy.anchors()[0] for copy in copies[unit.id][1:]]
-                notes += " Matching restatements are linked as additional source passages."
-            node = add_node(KINDS.get(unit.role, unit.role), unit, text=text, anchors=anchors, notes=notes)
-            if node:
-                node_by_unit[unit.id] = node
-        if unit.label:
-            definitions.setdefault((unit.role, unit.label.lower()), []).append(unit)
+    # Pass 1: Prioritize labeled results, proofs, derivations, and experiments under the 200-node cap.
+    primary_roles = (*MATH, "conjecture", "proof", "derivation", "experiment")
+    secondary_roles = ("definition", "assumption")
+    for allowed_roles in (primary_roles, secondary_roles):
+        for unit in units:
+            if unit.role in allowed_roles and canonical.get(unit.id, unit.id) == unit.id:
+                notes = "Role follows an explicit source heading."
+                text = None
+                anchors = None
+                if unit.id in copies:
+                    text = " ".join(p["quote"] for p in statement_parts(unit))
+                    anchors = unit.anchors(end=len(text)) + [
+                        copy.anchors()[0] for copy in copies[unit.id][1:]
+                    ]
+                    notes += " Matching restatements are linked as additional source passages."
+                node = add_node(
+                    KINDS.get(unit.role, unit.role), unit, text=text, anchors=anchors, notes=notes
+                )
+                if node:
+                    node_by_unit[unit.id] = node
+            if allowed_roles is primary_roles and unit.label:
+                definitions.setdefault((unit.role, unit.label.lower()), []).append(unit)
     # A proof's stated goal is not one of its premises.
     proved = set()
     for unit in units:
@@ -773,10 +777,14 @@ def analyze(passages, profile="auto"):
                         for s in sentence.get("input_spans", [])
                     )
                 )
-                if re.search(r"(?:discussion|after|before)\s*$", prefix, re.I) or (
-                    re.search(r"proof\s+of\s*$", prefix, re.I)
-                    and not re.search(
-                        r"(?:using|apply|applying|by)\s+(?:the\s+)?proof\s+of\s*$", prefix, re.I
+                if (
+                    re.search(r"(?:discussion|after|before)\s*$", prefix, re.I)
+                    or re.search(r"\bto\s+(?:prove|derive|obtain|establish)\s*$", prefix, re.I)
+                    or (
+                        re.search(r"proof\s+of\s*$", prefix, re.I)
+                        and not re.search(
+                            r"(?:using|apply|applying|by)\s+(?:the\s+)?proof\s+of\s*$", prefix, re.I
+                        )
                     )
                 ):
                     explicit = False

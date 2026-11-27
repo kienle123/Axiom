@@ -762,3 +762,81 @@ def test_proof_implication_and_hypothesis_cues():
     )
     deps = set(targets(r, "Theorem D.5."))
     assert deps == {"Lemma D.4. Trace distance bound.", "Lemma D.9. Polynomial threshold bound."}
+
+
+def test_synthesis_combination_roadmap_avoids_proof_lemma_cycle():
+    a, r, _ = result(
+        "Appendix D: Sketching",
+        "Theorem D.23. Block encodings bound.",
+        "Appendix F: Applications",
+        "Theorem F.5. Linear systems solver speedup.",
+        "Lemma F.6 (Quantum linear system solver [94]). Let V be a solver unitary.",
+        "In particular, we combine Lemma F.6 with Theorem D.23 to prove Theorem F.5.",
+        "Proof of Theorem F.5. Lemma F.6 states that V approximates the solution. QED.",
+    )
+    assert not any(d["kind"] == "dependency_cycle" for d in a["diagnostics"])
+    f5 = next(n for n in r.nodes if n.statement.startswith("Theorem F.5"))
+    step = next(n for n in r.nodes if n.type == "derivation")
+    nodes = {n.key: n for n in r.nodes}
+    assert any(
+        e.source_key == f5.key and e.target_key == step.key and e.type == "derived_from" for e in r.edges
+    )
+    step_reqs = {
+        nodes[e.target_key].statement.split("(")[0].strip().split(".")[0]
+        for e in r.edges
+        if e.source_key == step.key and e.type == "requires"
+    }
+    assert "Lemma F" in "".join(step_reqs) or any(
+        nodes[e.target_key].statement.startswith("Lemma F.6")
+        for e in r.edges
+        if e.source_key == step.key and e.type == "requires"
+    )
+
+
+def test_stub_proof_heading_deduplication_sentence_chunks_and_proving_composition():
+    _, r, _ = result(
+        "Appendix E: Lower bounds",
+        "Theorem E.2. Space lower bound.",
+        "Proof of Theorem E.2 Finally, we are ready to prove Theorem E.2.",
+        "Proof of Theorem E.2. Let L be any randomized algorithm. The bound follows directly. QED.",
+        "Appendix F: Dimension reduction",
+        "Theorem F.22. Dynamic dimension reduction separation.",
+        "Theorem F.23. Quantum projection algorithm.",
+        "Theorem F.25. Classical hardness bound for projection.",
+        "Proof of Theorem F.25. Reducing from communication complexity, proving Theorem F.25. ■",
+        "Together with the quantum algorithm result Theorem F.23, this proves the claim in Theorem F.22.",
+    )
+    e2 = next(n for n in r.nodes if n.statement.startswith("Theorem E.2"))
+    assert len([e for e in r.edges if e.source_key == e2.key and e.type == "proved_by"]) == 1
+    f22 = next(n for n in r.nodes if n.statement.startswith("Theorem F.22"))
+    nodes = {n.key: n for n in r.nodes}
+    f22_deps = {
+        nodes[e.target_key].statement.split(". ")[0]
+        for e in r.edges
+        if e.source_key == f22.key and e.type == "derived_from"
+    }
+    assert "Theorem F.23" in f22_deps and "Theorem F.25" in f22_deps
+
+    long_proof = (
+        "Proof of Theorem E.2. " + ("First sentence has a detailed bound. " * 45) + "Last sentence. QED."
+    )
+    units, _ = structural_units(passages(long_proof))
+    chunks = retrieval_chunks(units, max_chars=500)
+    assert len(chunks) > 2
+    assert all(c["text"].endswith(("bound.", "QED.")) for c in chunks)
+
+
+def test_math_results_prioritized_over_definitions_near_node_cap():
+    items = [f"Definition {i}. Auxiliary notation symbol number {i} is fixed." for i in range(1, 206)]
+    items.extend(
+        [
+            "Lemma 900. Important final appendix lemma bound.",
+            "Theorem 901. Final headline theorem conclusion.",
+            "Proof of Theorem 901. By Lemma 900, the conclusion follows. QED.",
+        ]
+    )
+    a, r, _ = result(*items)
+    assert len(r.nodes) == 200
+    assert any(n.statement.startswith("Theorem 901") for n in r.nodes)
+    assert any(n.statement.startswith("Lemma 900") for n in r.nodes)
+    assert any(d["kind"] == "node_cap" for d in a["diagnostics"])
