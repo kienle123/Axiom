@@ -13,10 +13,11 @@ from pathlib import PurePosixPath
 import httpx
 
 from .models import Anchor, ExtractedEdge, Extraction
+from .offline_indices import search_normalize
 from .source_math import ARXIV, atomic, detect_id, source_dir
 from .store import dump
 
-VERSION = "tex-references-v3"
+VERSION = "tex-references-v4"
 MAX_DOWNLOAD = 25 * 1024 * 1024
 MAX_UNPACKED = 64 * 1024 * 1024
 MAX_TEX = 4 * 1024 * 1024
@@ -34,7 +35,7 @@ REASONING_TYPES = {"proof", "derivation", *RESULT_TYPES.values()}
 COMMAND_START = r"(?<!\\)\\"
 INCLUDE = re.compile(COMMAND_START + r"(?:input|include)\s*\{([\w./-]+)\}")
 ENV = re.compile(COMMAND_START + r"(begin|end|label)\s*\{([^{}\s]{1,160})\}")
-REF = re.compile(COMMAND_START + r"(?:ref|cref|Cref|autoref|eqref)\*?\s*\{([\w:./-]{1,160})\}")
+REF = re.compile(COMMAND_START + r"(?:ref|cref|Cref|autoref|eqref)\*?\s*\{([\w:./,-]{1,240})\}")
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z\\])|\n\s*\n")
 MATH_SPAN = re.compile(r"\$\$.*?\$\$|(?<!\\)\$[^$]*\$|\\\(.*?\\\)|\\\[.*?\\\]", re.S)
 MATH_GAP = "axiomformulagap"
@@ -44,11 +45,19 @@ CUE = re.compile(
     r"(?: (?:the )?(?:theorem|lemma|proposition|corollary|definition|assumption|conjecture|equation))?$",
     re.I,
 )
-EXCLUDE = re.compile(
-    r"\b(?:not|never|without|compare|analogy|analogous|similar|"
-    r"see also|if|may|might|could|would|will)\b",
+STRUCTURAL_CUE = re.compile(
+    r"\b(?:by|from|using|utilizing|applying|invoking|via|implies?|shows?|gives?|establishes?|guarantees?|states?|asserts?|provides?|thanks\s+to|make\s+use\s+of|as\s+in|hypotheses\s+of|assumptions\s+of|conditions\s+(?:of|in)|eqref)\b",
     re.I,
 )
+EXCLUDE = re.compile(
+    r"\b(?:not|never|without|compare|analogy|analogous|similar|"
+    r"see also|if|may|might|could|would|future work|future experiment|propose to|plan to|intend to)\b",
+    re.I,
+)
+
+
+def _split_ref_keys(raw: str) -> list[str]:
+    return [part.strip() for part in raw.split(",") if part.strip()]
 
 
 def _files(content):
@@ -141,7 +150,8 @@ def _tokens(text):
 
 def _context(sentence, ref):
     """A single explicit use, with enough text after the reference to align."""
-    if len(list(REF.finditer(sentence))) != 1 or EXCLUDE.search(_prose(sentence)):
+    keys = _split_ref_keys(ref[1])
+    if len(list(REF.finditer(sentence))) != 1 or len(keys) != 1 or EXCLUDE.search(_prose(sentence)):
         return None
     cue = " ".join(_tokens(_prose(sentence[: ref.start()])))
     suffix = _tokens(_prose(MATH_SPAN.sub(" " + MATH_GAP + " ", sentence[ref.end() :])))
@@ -207,7 +217,12 @@ def parse_tex(content):
             roles[name] = RESULT_TYPES[title.lower()]
     labels = defaultdict(list)
     uses = []
+    header_links = []
+    proofs = []
+    result_premises = defaultdict(list)
     stack = []
+    prev_result_keys: list[str] = []
+    prev_result_end = -1
     for token in ENV.finditer(body):
         command, name = token.groups()
         if command == "begin":
@@ -231,22 +246,98 @@ def parse_tex(content):
             for left, right in reversed(children):
                 block = block[: left - start] + "\n\n" + block[right - start :]
             simple = not re.search(r"\\(?:begin|if\w*|else|fi)\b", block)
-            title_match = re.match(r"^\s*\[([^\]]{2,80})\]", block)
+            title_match = re.match(r"^\s*\[([^\]]{2,220})\]", block)
             title = _prose(title_match[1]).strip() if title_match else ""
+            raw_title = title_match[1] if title_match else ""
             for key in keys:
                 entry = {"role": role, "text": _prose(block)[:5000]}
                 if title:
                     entry["title"] = title
                 labels[key].append(entry if simple and role in RESULT_TYPES.values() else None)
+            if simple and role in RESULT_TYPES.values() and keys and raw_title and r"\cite" not in raw_title:
+                title_guard = re.search(
+                    r"\b(?:not|never|without|unlike|similar to|compare)\b", raw_title, re.I
+                )
+                has_informal = bool(re.search(r"\binformal\b", raw_title, re.I))
+                if not title_guard and (not re.search(r"\bsee also\b", raw_title, re.I) or has_informal):
+                    reverse_link = bool(
+                        re.search(r"\bformal\s+(?:statement|version)\s+of\b", raw_title, re.I)
+                    )
+                    if (
+                        reverse_link
+                        or has_informal
+                        or re.search(
+                            r"\b(?:formalized|stated\s+formally|formally\s+stated|restated|proved|proven|established)\s+in\b",
+                            raw_title,
+                            re.I,
+                        )
+                        or re.match(r"^\s*(?:[A-Za-z]+[\s~]+)?\\(?:ref|cref|Cref|autoref)\*?\{", raw_title)
+                    ):
+                        for key in keys:
+                            for rm in REF.finditer(raw_title):
+                                for t_key in _split_ref_keys(rm[1]):
+                                    if t_key not in keys:
+                                        header_links.append(
+                                            {
+                                                "source_label": key,
+                                                "target_label": t_key,
+                                                "reverse": reverse_link,
+                                            }
+                                        )
+            goal_labels: list[str] = []
+            if role in ("proof", "derivation"):
+                if raw_title:
+                    for rm in REF.finditer(raw_title):
+                        goal_labels.extend(_split_ref_keys(rm[1]))
+                if (
+                    not goal_labels
+                    and prev_result_keys
+                    and not re.sub(r"(?:\s|\\label\{[^{}]*\})+", "", body[prev_result_end:begin])
+                ):
+                    goal_labels = list(prev_result_keys)
             if simple and role in REASONING_TYPES:
-                block = re.sub(r"^\s*\[[^\]]*\]", "", block)
-                block = re.sub(r"^\s*\\label\{[^{}]*\}", "", block)
-                for sentence in SENTENCE_END.split(block):
+                clean_block = re.sub(r"^\s*\[[^\]]*\]", "", block)
+                clean_block = re.sub(r"^\s*\\label\{[^{}]*\}", "", clean_block)
+                premise_keys: list[str] = []
+                excluded_goals = set(goal_labels) | set(keys)
+                for sentence in SENTENCE_END.split(clean_block):
                     ref = REF.search(sentence)
                     context = _context(sentence, ref) if ref else None
                     if context:
                         cue, suffix = context
                         uses.append({"role": role, "label": ref[1], "cue": cue, "suffix": suffix})
+                    prose_sent = _prose(sentence)
+                    if EXCLUDE.search(prose_sent) or re.search(r"\bfor example\b", prose_sent, re.I):
+                        continue
+                    sent_refs = list(REF.finditer(sentence))
+                    if not sent_refs:
+                        continue
+                    if (
+                        role in ("proof", "derivation")
+                        or STRUCTURAL_CUE.search(prose_sent)
+                        or re.search(r"\\eqref\*?\s*\{", sentence)
+                    ):
+                        for rm in sent_refs:
+                            for p_key in _split_ref_keys(rm[1]):
+                                if p_key not in excluded_goals and p_key not in premise_keys:
+                                    premise_keys.append(p_key)
+                if role in ("proof", "derivation"):
+                    proofs.append(
+                        {
+                            "role": role,
+                            "goal_labels": goal_labels,
+                            "text": _prose(clean_block)[:5000],
+                            "premise_labels": premise_keys,
+                        }
+                    )
+                elif role in RESULT_TYPES.values() and premise_keys:
+                    for key in keys:
+                        result_premises[key].extend(k for k in premise_keys if k not in result_premises[key])
+            if not stack and role in ("theorem", "lemma", "proposition", "corollary") and keys:
+                prev_result_keys = list(keys)
+                prev_result_end = token.end()
+            elif not stack:
+                prev_result_keys = []
             if len(labels) > 5000 or len(uses) > 5000:
                 raise ValueError("TeX source has too many labels or references")
         elif command == "end":
@@ -261,7 +352,13 @@ def parse_tex(content):
     targets = {key: matches[0] for key, matches in labels.items() if len(matches) == 1 and matches[0]}
     if not targets:
         raise ValueError("No supported labeled results were found in the TeX source")
-    return {"targets": targets, "uses": uses}
+    return {
+        "targets": targets,
+        "uses": uses,
+        "header_links": header_links,
+        "proofs": proofs,
+        "result_premises": dict(result_premises),
+    }
 
 
 def download_tex(arxiv_id):
@@ -363,20 +460,31 @@ def _label_nodes(source, nodes):
         text = " ".join(a.quote for a in node.anchors)
         by_role[node.type].append((node, _windows(_tokens(text), 5)))
     matched = {}
+    generic_titles = {"informal", "main theorem", "main result", "formal statement", "restatement"}
     for label, target in source["targets"].items():
         tokens = _tokens(target["text"])
         # Optional theorem headings are omitted from the comparison.
         windows = _windows(tokens, 5)
-        if not windows:
-            continue
-        candidates = [
-            node
-            for node, pdf in by_role[target["role"]]
-            if len(windows & pdf) >= min(3, len(windows))
-            and len(windows & pdf) / min(len(windows), len(pdf)) >= 0.25
-        ]
-        if len(candidates) == 1:
-            matched[label] = candidates[0]
+        if windows:
+            candidates = [
+                node
+                for node, pdf in by_role[target["role"]]
+                if len(windows & pdf) >= min(3, len(windows))
+                and len(windows & pdf) / min(len(windows), len(pdf)) >= 0.25
+            ]
+            if len(candidates) == 1:
+                matched[label] = candidates[0]
+                continue
+        title = target.get("title") or ""
+        norm_title = search_normalize(title)
+        if len(norm_title) >= 6 and norm_title not in generic_titles:
+            title_candidates = [
+                node
+                for node, _ in by_role[target["role"]]
+                if norm_title in search_normalize((node.original_statement or node.statement)[:240])
+            ]
+            if len(title_candidates) == 1:
+                matched[label] = title_candidates[0]
     counts = Counter(node.key for node in matched.values())
     return {label: node for label, node in matched.items() if counts[node.key] == 1}
 
@@ -435,7 +543,7 @@ def _reaches(graph, start, goal):
 
 
 def add_tex_edges(result, source):
-    """Resolve TeX targets and require an unambiguous, exact PDF quote for every new link."""
+    """Resolve TeX targets, proofs, header links, and PDF-anchored premise links."""
     targets = _label_nodes(source, result.nodes)
     quotes = _anchor_candidates(result.nodes)
     proposals = defaultdict(dict)
@@ -466,22 +574,51 @@ def add_tex_edges(result, source):
 
     reasoning = defaultdict(set)
     existing = defaultdict(list)
+    existing_proved = defaultdict(set)
+    by_key = {n.key: n for n in result.nodes}
     for edge in result.edges:
         if edge.type in ("requires", "derived_from", "proved_by"):
             reasoning[edge.source_key].add(edge.target_key)
             existing[edge.source_key].append(edge)
+        if edge.type == "proved_by":
+            existing_proved[edge.source_key].add(edge.target_key)
 
     edges = list(result.edges)
     added = []
+    proofs_matched = 0
+    header_links_added = 0
+
+    def try_add_edge(source_key, target_key, rel_type, anchor, rationale, label=""):
+        if source_key == target_key:
+            return False
+        if target_key in reasoning[source_key]:
+            skipped["already found by PDF rules"] += 1
+            return False
+        if _reaches(reasoning, target_key, source_key):
+            skipped["self reference or reasoning cycle"] += 1
+            return False
+        if len(edges) >= 600:
+            skipped["relationship limit"] += 1
+            return False
+        edges.append(
+            ExtractedEdge(
+                source_key=source_key,
+                target_key=target_key,
+                type=rel_type,
+                anchors=[anchor],
+                rationale=rationale,
+            )
+        )
+        reasoning[source_key].add(target_key)
+        added.append({"source_key": source_key, "target_key": target_key, "label": label})
+        return True
+
     for key, links in proposals.items():
         if len(links) != 1:
             skipped["conflicting reference matches"] += 1
             continue
         source_key, _, _ = key
         target_key, (anchor, label) = next(iter(links.items()))
-        if target_key in reasoning[source_key]:
-            skipped["already found by PDF rules"] += 1
-            continue
         if any(
             anchor.passage_id == previous.passage_id
             and (anchor.quote in previous.quote or previous.quote in anchor.quote)
@@ -490,30 +627,118 @@ def add_tex_edges(result, source):
         ):
             skipped["conflicts with PDF link"] += 1
             continue
-        if _reaches(reasoning, target_key, source_key):
-            skipped["self reference or reasoning cycle"] += 1
+        if try_add_edge(
+            source_key,
+            target_key,
+            "requires",
+            anchor,
+            f"Explicit TeX reference to {label} in arXiv:{source['arxiv_id']}, "
+            "matched to this PDF passage. Review the dependency before accepting.",
+            label=label,
+        ):
+            pass
+
+    # Match TeX proofs to PDF proof nodes via resolved goal_labels or 5-gram prose overlap.
+    proof_windows = [
+        (node, _windows(_tokens(" ".join(a.quote for a in node.anchors)), 5))
+        for node in result.nodes
+        if node.type.value in ("proof", "derivation") and node.anchors
+    ]
+    matched_proof_pairs = []
+    for tp in source.get("proofs", ()):
+        goal_proof_keys = {
+            e.target_key
+            for g_lbl in tp.get("goal_labels", ())
+            if g_lbl in targets
+            for e in edges
+            if e.source_key == targets[g_lbl].key and e.type == "proved_by"
+        }
+        p_node = None
+        if len(goal_proof_keys) == 1:
+            p_node = by_key.get(next(iter(goal_proof_keys)))
+        else:
+            tw = _windows(_tokens(tp.get("text", "")), 5)
+            if tw:
+                p_cands = [
+                    node
+                    for node, pw in proof_windows
+                    if pw and len(tw & pw) >= min(4, len(tw)) and len(tw & pw) / min(len(tw), len(pw)) >= 0.25
+                ]
+                if len(p_cands) == 1:
+                    p_node = p_cands[0]
+        if not p_node or not p_node.anchors:
             continue
-        if len(edges) >= 600:
-            skipped["relationship limit"] += 1
+        proofs_matched += 1
+        matched_proof_pairs.append((p_node, tp.get("premise_labels", ())))
+        for g_lbl in tp.get("goal_labels", ()):
+            g_node = targets.get(g_lbl)
+            if not g_node or p_node.key in existing_proved[g_node.key]:
+                continue
+            if try_add_edge(
+                g_node.key,
+                p_node.key,
+                "proved_by",
+                p_node.anchors[0],
+                f"TeX proof header in arXiv:{source['arxiv_id']} establishes {g_lbl}.",
+                label=g_lbl,
+            ):
+                existing_proved[g_node.key].add(p_node.key)
+
+    for hl in source.get("header_links", ()):
+        src_node = targets.get(hl["source_label"])
+        tgt_node = targets.get(hl["target_label"])
+        if not src_node or not tgt_node:
             continue
-        edges.append(
-            ExtractedEdge(
-                source_key=source_key,
-                target_key=target_key,
-                type="requires",
-                anchors=[anchor],
-                rationale=f"Explicit TeX reference to {label} in arXiv:{source['arxiv_id']}, "
-                "matched to this PDF passage. Review the dependency before accepting.",
+        s_node, t_node = (tgt_node, src_node) if hl.get("reverse") else (src_node, tgt_node)
+        if s_node.anchors and try_add_edge(
+            s_node.key,
+            t_node.key,
+            "derived_from",
+            s_node.anchors[0],
+            f"TeX result header in arXiv:{source['arxiv_id']} links to {hl['target_label']}.",
+            label=hl["target_label"],
+        ):
+            header_links_added += 1
+
+    for p_node, premise_labels in matched_proof_pairs:
+        for p_lbl in premise_labels:
+            tgt_node = targets.get(p_lbl)
+            if not tgt_node:
+                continue
+            try_add_edge(
+                p_node.key,
+                tgt_node.key,
+                "requires",
+                p_node.anchors[0],
+                f"Explicit TeX reference to {p_lbl} in arXiv:{source['arxiv_id']}. Review the dependency before accepting.",
+                label=p_lbl,
             )
-        )
-        reasoning[source_key].add(target_key)
-        added.append({"source_key": source_key, "target_key": target_key, "label": label})
+
+    for r_lbl, premise_labels in source.get("result_premises", {}).items():
+        r_node = targets.get(r_lbl)
+        if not r_node or not r_node.anchors:
+            continue
+        for p_lbl in premise_labels:
+            tgt_node = targets.get(p_lbl)
+            if not tgt_node:
+                continue
+            try_add_edge(
+                r_node.key,
+                tgt_node.key,
+                "requires",
+                r_node.anchors[0],
+                f"Explicit TeX reference to {p_lbl} in arXiv:{source['arxiv_id']}. Review the dependency before accepting.",
+                label=p_lbl,
+            )
+
     report = {
         "version": VERSION,
         "arxiv_id": source["arxiv_id"],
         "source_sha256": source["sha256"],
         "references_considered": len(source["uses"]),
         "matched_labels": len(targets),
+        "proofs_matched": proofs_matched,
+        "header_links_added": header_links_added,
         "edges_added": len(added),
         "added": added,
         "skipped": dict(skipped),

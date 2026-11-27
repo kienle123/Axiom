@@ -119,3 +119,136 @@ def test_literal_reference_wrapper_resolves_but_redefinition_abstains():
     assert [use["label"] for use in parse_tex(wrapped)["uses"]] == ["lem:bound"]
     redefined = rb"\renewcommand{\lemref}[1]{Something else}" + b"\n" + wrapped
     assert not parse_tex(redefined)["uses"]
+
+
+def test_first_class_tex_parses_header_links_multiref_proofs_and_will_future(tmp_path):
+    tex = rb"""
+    \newtheorem{lemma}{Lemma}
+    \newtheorem{theorem}{Theorem}
+    \begin{document}
+    \begin{theorem}[Informal; formalized in \ref{thm:formal}]\label{thm:inf}
+    An informal exponential speedup holds across structured instances.
+    \end{theorem}
+    \begin{lemma}\label{lem:a} The first supporting uniform estimate holds across instances.\end{lemma}
+    \begin{lemma}\label{lem:b} The second supporting uniform estimate holds across instances.\end{lemma}
+    \begin{theorem}\label{thm:formal} The formal exponential speedup statement holds uniformly across instances.\end{theorem}
+    \begin{proof}[Proof of \cref{thm:formal}]
+    We will make use of \cref{lem:a,lem:b} to prove the uniform bound.
+    We do not use \ref{lem:b} in future work.
+    \end{proof}
+    \end{document}
+    """
+    parsed = parse_tex(tex)
+    assert {"source_label": "thm:inf", "target_label": "thm:formal", "reverse": False} in parsed[
+        "header_links"
+    ]
+    proof = parsed["proofs"][0]
+    assert proof["goal_labels"] == ["thm:formal"]
+    assert set(proof["premise_labels"]) == {"lem:a", "lem:b"}
+
+    from backend.models import Anchor, ExtractedEdge, ExtractedNode, Extraction, NodeType
+    from backend.source_tex import add_tex_edges
+
+    ext = Extraction(
+        paper_kind="proof",
+        understanding="Test",
+        nodes=[
+            ExtractedNode(
+                key="u0",
+                type=NodeType.theorem,
+                statement="Theorem 1 (Informal). An informal exponential speedup holds across structured instances.",
+                original_statement="Theorem 1 (Informal). An informal exponential speedup holds across structured instances.",
+                anchors=[
+                    Anchor(
+                        passage_id="p0",
+                        quote="Theorem 1 (Informal). An informal exponential speedup holds across structured instances.",
+                    )
+                ],
+                interpretation="author_assertion",
+                conditions="unknown",
+                assumptions=[],
+            ),
+            ExtractedNode(
+                key="u1",
+                type=NodeType.lemma,
+                statement="Lemma 1. The first supporting uniform estimate holds across instances.",
+                original_statement="Lemma 1. The first supporting uniform estimate holds across instances.",
+                anchors=[
+                    Anchor(
+                        passage_id="p1",
+                        quote="Lemma 1. The first supporting uniform estimate holds across instances.",
+                    )
+                ],
+                interpretation="author_assertion",
+                conditions="unknown",
+                assumptions=[],
+            ),
+            ExtractedNode(
+                key="u2",
+                type=NodeType.lemma,
+                statement="Lemma 2. The second supporting uniform estimate holds across instances.",
+                original_statement="Lemma 2. The second supporting uniform estimate holds across instances.",
+                anchors=[
+                    Anchor(
+                        passage_id="p2",
+                        quote="Lemma 2. The second supporting uniform estimate holds across instances.",
+                    )
+                ],
+                interpretation="author_assertion",
+                conditions="unknown",
+                assumptions=[],
+            ),
+            ExtractedNode(
+                key="u3",
+                type=NodeType.theorem,
+                statement="Theorem 2. The formal exponential speedup statement holds uniformly across instances.",
+                original_statement="Theorem 2. The formal exponential speedup statement holds uniformly across instances.",
+                anchors=[
+                    Anchor(
+                        passage_id="p3",
+                        quote="Theorem 2. The formal exponential speedup statement holds uniformly across instances.",
+                    )
+                ],
+                interpretation="author_assertion",
+                conditions="unknown",
+                assumptions=[],
+            ),
+            ExtractedNode(
+                key="u4",
+                type=NodeType.proof,
+                statement="Proof. We will make use of the estimates to prove the uniform bound.",
+                original_statement="Proof. We will make use of the estimates to prove the uniform bound.",
+                anchors=[
+                    Anchor(
+                        passage_id="p4",
+                        quote="Proof. We will make use of the estimates to prove the uniform bound.",
+                    )
+                ],
+                interpretation="author_assertion",
+                conditions="unknown",
+                assumptions=[],
+            ),
+        ],
+        edges=[
+            ExtractedEdge(
+                source_key="u3",
+                target_key="u4",
+                type="proved_by",
+                rationale="Adjacent proof",
+                anchors=[
+                    Anchor(
+                        passage_id="p4", quote="Proof. We will make use of the estimates to prove the bound."
+                    )
+                ],
+            )
+        ],
+        limitations=[],
+    )
+    updated, report = add_tex_edges(ext, {**parsed, "arxiv_id": ARXIV_ID, "sha256": "0" * 64})
+    assert report["proofs_matched"] == 1
+    assert report["header_links_added"] == 1
+    assert any(
+        e.source_key == "u0" and e.target_key == "u3" and e.type == "derived_from" for e in updated.edges
+    )
+    proof_reqs = {e.target_key for e in updated.edges if e.source_key == "u4" and e.type == "requires"}
+    assert proof_reqs == {"u1", "u2"}
