@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowUpRight, Download, Link2 } from 'lucide-react';
+import { ArrowUpRight, Download, Link2, Sparkles } from 'lucide-react';
 import { api } from './api';
 import { humanize, type SemanticReport } from './types';
 
@@ -92,12 +92,16 @@ export function SemanticEvidence({
   report,
   onSource,
   onProposeLink,
+  onProposeTopLinks,
+  proposing = false,
   title = 'Semantic source candidates',
   defaultOpen = false,
 }: {
   report?: SemanticReport;
   onSource: (id: string) => void;
   onProposeLink?: (sourcePassageId: string, targetPassageId: string) => void;
+  onProposeTopLinks?: () => void;
+  proposing?: boolean;
   title?: string;
   defaultOpen?: boolean;
 }) {
@@ -124,6 +128,17 @@ export function SemanticEvidence({
             Compare the source cue and the suggested passages before deciding whether to add a scientific
             connection.
           </p>
+          {onProposeTopLinks && (
+            <div className="semantic-evidence-actions">
+              <button className="button" disabled={proposing} onClick={() => onProposeTopLinks()}>
+                <Sparkles size={14} />
+                Propose top support links
+              </button>
+              <span className="subtle">
+                Creates pending, unverified <code>requires</code> links (score ≥ 0.65, no cycles) for review.
+              </span>
+            </div>
+          )}
           {report.suggestions.map((suggestion, index) => (
             <article className="semantic-suggestion" key={index}>
               <div className="analysis-result-meta">

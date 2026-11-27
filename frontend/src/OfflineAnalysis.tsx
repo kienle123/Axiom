@@ -43,14 +43,22 @@ export default function OfflineAnalysis({
   documentId,
   onSource,
   onProposeLink,
+  onProposeTopLinks,
+  proposing = false,
   onChanged,
   semantic,
+  supportReport: externalSupportReport,
+  supportLoading: externalSupportLoading,
 }: {
   documentId: string;
   onSource: (id: string) => void;
   onProposeLink?: (sourcePassageId: string, targetPassageId: string) => void;
+  onProposeTopLinks?: () => void;
+  proposing?: boolean;
   onChanged?: () => Promise<unknown>;
   semantic?: SemanticReport;
+  supportReport?: SemanticReport;
+  supportLoading?: boolean;
 }) {
   const [data, setData] = useState<Preview | null>(null),
     [error, setError] = useState(''),
@@ -59,8 +67,9 @@ export default function OfflineAnalysis({
     [query, setQuery] = useState(''),
     [hits, setHits] = useState<Hit[] | null>(null),
     [searching, setSearching] = useState(false),
-    [supportReport, setSupportReport] = useState<SemanticReport | null>(null),
-    [supportLoading, setSupportLoading] = useState(false);
+    [localSupportReport, setLocalSupportReport] = useState<SemanticReport | null>(null),
+    [localSupportLoading, setLocalSupportLoading] = useState(false);
+  const usingExternalSupport = externalSupportReport !== undefined || externalSupportLoading !== undefined;
   useEffect(() => {
     let live = true;
     setLoading(true);
@@ -80,34 +89,37 @@ export default function OfflineAnalysis({
     };
   }, [documentId, limit]);
   useEffect(() => {
-    if (semantic?.status === 'complete') {
-      setSupportReport(null);
-      setSupportLoading(false);
+    if (usingExternalSupport || semantic?.status === 'complete') {
+      setLocalSupportReport(null);
+      setLocalSupportLoading(false);
       return;
     }
     let live = true;
-    setSupportLoading(true);
+    setLocalSupportLoading(true);
     api<SemanticReport>(`/documents/${documentId}/analysis/support`)
       .then((r) => {
-        if (live) setSupportReport(r);
+        if (live) setLocalSupportReport(r);
       })
       .catch(() => {
-        if (live) setSupportReport(null);
+        if (live) setLocalSupportReport(null);
       })
       .finally(() => {
-        if (live) setSupportLoading(false);
+        if (live) setLocalSupportLoading(false);
       });
     return () => {
       live = false;
     };
-  }, [documentId, semantic]);
+  }, [documentId, semantic, usingExternalSupport]);
   useEffect(() => {
     setHits(null);
     setQuery('');
     setData(null);
     setLimit(50);
-    setSupportReport(null);
+    setLocalSupportReport(null);
   }, [documentId]);
+  const effectiveSupport =
+    semantic?.status === 'complete' ? semantic : (externalSupportReport ?? localSupportReport ?? semantic);
+  const effectiveSupportLoading = externalSupportLoading ?? localSupportLoading;
   async function search() {
     setSearching(true);
     setError('');
@@ -135,13 +147,13 @@ export default function OfflineAnalysis({
         </div>
         <ShieldCheck size={25} />
       </div>
-      {supportLoading && !supportReport && (
+      {effectiveSupportLoading && !effectiveSupport && (
         <p role="status" className="subtle">
           Computing offline scattered-support bundles…
         </p>
       )}
       <SemanticEvidence
-        report={semantic?.status === 'complete' ? semantic : (supportReport ?? semantic)}
+        report={effectiveSupport}
         title={
           semantic?.status === 'complete'
             ? 'Semantic + scattered-support candidates'
@@ -150,6 +162,8 @@ export default function OfflineAnalysis({
         defaultOpen={true}
         onSource={onSource}
         onProposeLink={onProposeLink}
+        onProposeTopLinks={onProposeTopLinks}
+        proposing={proposing}
       />
       <SourceMath documentId={documentId} onChanged={onChanged} />
       {error && (

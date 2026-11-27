@@ -8,8 +8,10 @@ import {
   FileText,
   GitBranch,
   History,
+  Link2,
   Pencil,
   Save,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -35,6 +37,7 @@ import {
   type Paper,
   type Passage,
   type Revision,
+  type SemanticReport,
 } from './types';
 
 export default function Inspector({
@@ -53,6 +56,10 @@ export default function Inspector({
   onDelete,
   onTrace,
   linkedNodes = [],
+  supportReport,
+  supportLoading = false,
+  onProposeLink,
+  onProposeSupportLinks,
 }: {
   node: GraphNode;
   paper?: Paper;
@@ -69,6 +76,10 @@ export default function Inspector({
   onDelete: () => void;
   onTrace: (direction: 'prerequisites' | 'consequences') => void;
   linkedNodes?: GraphNode[];
+  supportReport?: SemanticReport;
+  supportLoading?: boolean;
+  onProposeLink?: (sourcePassageId: string, targetPassageId: string) => void;
+  onProposeSupportLinks?: (nodeId: string) => void;
 }) {
   const [editing, setEditing] = useState(false),
     [draft, setDraft] = useState(toKnowledge(node)),
@@ -122,6 +133,43 @@ export default function Inspector({
     consequences: outgoing,
     related: other,
   } = connectionGroups(graph, node.id);
+  const isIsolated = incoming.length === 0 && outgoing.length === 0 && other.length === 0;
+  const nodePassages = new Set(node.anchors.map((a) => a.passage_id));
+  const connectedIds = new Set([
+    node.id,
+    ...incoming.map((e) => (e.source === node.id ? e.target : e.source)),
+    ...outgoing.map((e) => (e.source === node.id ? e.target : e.source)),
+    ...other.map((e) => (e.source === node.id ? e.target : e.source)),
+  ]);
+  const seenMatchUnits = new Set<string>();
+  const nodeSupportMatches: {
+    sourcePassageId: string;
+    match: SemanticReport['suggestions'][number]['matches'][number];
+  }[] = [];
+  if (node.type !== 'source' && supportReport?.status === 'complete') {
+    for (const suggestion of supportReport.suggestions) {
+      const overlappingAnchor = suggestion.anchors.find((a) => nodePassages.has(a.passage_id)) ?? null;
+      if (!overlappingAnchor) continue;
+      for (const match of suggestion.matches) {
+        if (seenMatchUnits.has(match.unit_id)) continue;
+        const targetPassageId = match.anchors[0]?.passage_id;
+        if (targetPassageId) {
+          const peer = graph.nodes.find(
+            (n) => n.type !== 'source' && n.anchors.some((a) => a.passage_id === targetPassageId),
+          );
+          if (peer && connectedIds.has(peer.id)) continue;
+        }
+        seenMatchUnits.add(match.unit_id);
+        nodeSupportMatches.push({
+          sourcePassageId: overlappingAnchor.passage_id,
+          match,
+        });
+      }
+    }
+  }
+  const hasPromotable = nodeSupportMatches.some(
+    (item) => item.match.score >= 0.65 && !item.match.cycle_warning,
+  );
   const firstPassage = passages.find((p) => node.anchors.some((a) => a.passage_id === p.id));
   const challenged = Object.values(node.evaluations).includes('challenged');
   const connection = (edge: GraphEdge) => {
@@ -324,6 +372,79 @@ export default function Inspector({
                   {connections('Consequences', outgoing)}
                   {other.length > 0 && connections('Other connections', other)}
                 </section>
+                {(nodeSupportMatches.length > 0 || (supportLoading && isIsolated)) && (
+                  <details
+                    className="inspector-disclosure inspector-support"
+                    key={`support-${node.id}`}
+                    open={isIsolated || undefined}
+                  >
+                    <summary>
+                      {supportLoading && !nodeSupportMatches.length
+                        ? 'Checking scattered support…'
+                        : `Suggested scattered support · ${nodeSupportMatches.length}`}
+                    </summary>
+                    {supportLoading && !nodeSupportMatches.length ? (
+                      <p className="subtle">Searching related passages across this paper…</p>
+                    ) : (
+                      <>
+                        {hasPromotable && onProposeSupportLinks && (
+                          <div className="inspector-support-actions">
+                            <button
+                              className="button"
+                              disabled={busy}
+                              onClick={() => onProposeSupportLinks(node.id)}
+                            >
+                              <Sparkles size={13} />
+                              Propose top links
+                            </button>
+                          </div>
+                        )}
+                        {nodeSupportMatches.map(({ sourcePassageId, match }) => (
+                          <div className="inspector-support-item" key={match.unit_id}>
+                            <div className="analysis-result-meta">
+                              <strong>
+                                {humanize(match.role)} {match.label}
+                              </strong>
+                              <span>
+                                p. {match.page} · {match.score.toFixed(2)}
+                                {match.facet ? ` · ${humanize(match.facet)}` : ''}
+                                {match.channels?.length ? ` · ${match.channels.join('+')}` : ''}
+                              </span>
+                            </div>
+                            {match.bridge && match.bridge.length > 0 && (
+                              <p className="subtle">Bridge path: {match.bridge.join(' → ')}</p>
+                            )}
+                            {match.cycle_warning && (
+                              <p className="subtle">
+                                Note: connecting this candidate would form a cycle; inspect direction.
+                              </p>
+                            )}
+                            {match.anchors[0] && <blockquote>{match.anchors[0].quote}</blockquote>}
+                            <div className="inspector-support-links">
+                              {match.anchors[0] && (
+                                <button
+                                  className="text-button"
+                                  onClick={() => onSource(match.anchors[0].passage_id)}
+                                >
+                                  Open passage <ArrowUpRight size={12} />
+                                </button>
+                              )}
+                              {onProposeLink && match.anchors[0]?.passage_id && (
+                                <button
+                                  className="text-button"
+                                  onClick={() => onProposeLink(sourcePassageId, match.anchors[0].passage_id)}
+                                >
+                                  <Link2 size={12} />
+                                  Link in graph
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </>
+                    )}
+                  </details>
+                )}
               </>
             )}
             {node.anchors[0] && (

@@ -188,6 +188,67 @@ def test_analysis_support_endpoint(tmp_path):
     assert resp_cached.json()["suggestions"] == payload["suggestions"]
 
 
+def test_propose_support_links_endpoint_creates_pending_edges_and_skips_duplicates(tmp_path):
+    app = create_app(tmp_path / "data")
+    client = TestClient(app)
+    with pymupdf.open() as pdf:
+        page = pdf.new_page()
+        page.insert_text(
+            (40, 60),
+            "Definition 1.1. We define uniform ergodicity as exponential mixing of transition operators.",
+        )
+        page.insert_text(
+            (40, 140),
+            "Theorem 2.1. Spectral gap implies exponential mixing of transition operators.",
+        )
+        page.insert_text(
+            (40, 220),
+            "Corollary 3.1. Under uniform ergodicity, Theorem 99 yields uniform convergence.",
+        )
+        data = pdf.tobytes()
+
+    doc = client.post("/api/documents", files={"file": ("propose.pdf", data, "application/pdf")})
+    doc.raise_for_status()
+    doc_id = doc.json()["id"]
+
+    ext = client.post(f"/api/documents/{doc_id}/extract", json={"mode": "offline"})
+    ext.raise_for_status()
+
+    support = client.get(f"/api/documents/{doc_id}/analysis/support")
+    support.raise_for_status()
+    assert support.json()["suggestions"]
+
+    # Non-matching source_node_id yields zero proposals.
+    filtered = client.post(
+        f"/api/documents/{doc_id}/analysis/support/propose",
+        json={"source_node_id": "nonexistent-node"},
+    )
+    filtered.raise_for_status()
+    assert filtered.json()["proposed"] == 0
+
+    # High min_score cutoff abstains when no candidate meets 0.99 unless one literally hits 1.0.
+    propose = client.post(f"/api/documents/{doc_id}/analysis/support/propose", json={"min_score": 0.65})
+    propose.raise_for_status()
+    res = propose.json()
+    assert res["proposed"] >= 1
+    assert res["proposals"]
+    first_prop = res["proposals"][0]
+    assert first_prop["type"] == "requires"
+
+    graph = client.get(f"/api/graph?document_id={doc_id}").json()
+    edge = next(e for e in graph["edges"] if e["id"] == first_prop["id"])
+    assert edge["candidate"] is True
+    assert edge.get("inferred") is True
+    assert edge["anchors"]
+    assert "Suggested by offline scattered-support retrieval" in edge["rationale"]
+
+    # Re-running skips existing proposals rather than duplicating edges.
+    second = client.post(f"/api/documents/{doc_id}/analysis/support/propose", json={"min_score": 0.65})
+    second.raise_for_status()
+    assert second.json()["proposed"] == 0
+    assert second.json()["skipped"] >= res["proposed"]
+
+
 def test_offline_benchmark_cli_metrics():
     import json
     import subprocess

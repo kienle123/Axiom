@@ -65,6 +65,8 @@ import {
   type Paper,
   type Passage,
   type Project,
+  type SemanticReport,
+  type SupportProposalResponse,
 } from './types';
 
 export default function App() {
@@ -105,6 +107,11 @@ export default function App() {
   const [consent, setConsent] = useState(false);
   const [useTex, setUseTex] = useState(true);
   const [useSemantic, setUseSemantic] = useState(false);
+  const [supportCache, setSupportCache] = useState<{
+    paperId: string;
+    report: SemanticReport | null;
+  } | null>(null);
+  const [supportLoading, setSupportLoading] = useState(false);
   const [edgeDraft, setEdgeDraft] = useState({ source: '', target: '' });
   const [editedEdge, setEditedEdge] = useState<GraphEdge | null>(null);
   const [newName, setNewName] = useState('');
@@ -197,6 +204,38 @@ export default function App() {
   }, []);
 
   const selected = paperNodes.find((n) => n.id === selectedId) ?? null;
+
+  const activeSemantic = activeRun?.config.semantic;
+  useEffect(() => {
+    if (!paper || activeSemantic?.status === 'complete') {
+      setSupportLoading(false);
+      return;
+    }
+    const needsSupport = view === 'analysis' || Boolean(selected && selected.type !== 'source');
+    if (!needsSupport || supportCache?.paperId === paper.id) return;
+    let live = true;
+    setSupportLoading(true);
+    api<SemanticReport>(`/documents/${paper.id}/analysis/support`)
+      .then((report) => {
+        if (live) setSupportCache({ paperId: paper.id, report });
+      })
+      .catch(() => {
+        if (live) setSupportCache({ paperId: paper.id, report: null });
+      })
+      .finally(() => {
+        if (live) setSupportLoading(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [paper, view, selected, activeSemantic, supportCache]);
+
+  const effectiveSupportReport =
+    activeSemantic?.status === 'complete'
+      ? activeSemantic
+      : supportCache && paper && supportCache.paperId === paper.id
+        ? (supportCache.report ?? activeSemantic)
+        : activeSemantic;
 
   const filtered = useMemo(
     () =>
@@ -525,6 +564,7 @@ export default function App() {
       });
       const { g } = await reload();
       await refreshRuns(paper.id);
+      setSupportCache(null);
       setModal(null);
       setView('review');
       setGraphMode('overview');
@@ -696,6 +736,23 @@ export default function App() {
         ? 'Both passages resolve to the same node; inspect the source passage to confirm.'
         : 'Both passages need graph nodes before linking; opened the matched passage in Source.',
     );
+  }
+
+  async function proposeTopSupportLinks(sourceNodeId?: string) {
+    if (!paper) return;
+    await perform('Proposing support links', async () => {
+      const res = await api<SupportProposalResponse>(`/documents/${paper.id}/analysis/support/propose`, {
+        method: 'POST',
+        body: JSON.stringify({ source_node_id: sourceNodeId ?? null }),
+      });
+      await reload();
+      const skippedNote = res.skipped ? ` (${res.skipped} already linked or cyclic skipped)` : '';
+      setNotice(
+        res.proposed
+          ? `Proposed ${res.proposed} pending support ${res.proposed === 1 ? 'link' : 'links'} for review.${skippedNote}`
+          : `No new support links proposed.${skippedNote}`,
+      );
+    });
   }
 
   function openExtractModal() {
@@ -1327,7 +1384,11 @@ export default function App() {
                           documentId={paper.id}
                           onSource={openSource}
                           onProposeLink={proposeLinkFromPassages}
+                          onProposeTopLinks={() => void proposeTopSupportLinks()}
+                          proposing={!!busy}
                           semantic={activeRun?.config.semantic}
+                          supportReport={effectiveSupportReport}
+                          supportLoading={supportLoading}
                         />
                       ) : view === 'reader' && paper ? (
                         <SourceReader
@@ -1463,6 +1524,10 @@ export default function App() {
                         onSave={save}
                         onReview={review}
                         onSource={openSource}
+                        supportReport={effectiveSupportReport}
+                        supportLoading={supportLoading}
+                        onProposeLink={proposeLinkFromPassages}
+                        onProposeSupportLinks={(nodeId) => void proposeTopSupportLinks(nodeId)}
                       />
                     )}
 

@@ -5606,6 +5606,43 @@ h1 {
   background: #fff;
   border-radius: 6px;
 }
+.semantic-evidence-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0 6px;
+}
+.inspector-support {
+  margin-bottom: 18px;
+}
+.inspector-support-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 10px;
+}
+.inspector-support-item {
+  margin: 8px 0 0;
+  padding: 9px 10px;
+  border: 1px solid #dce6d6;
+  background: #f8fbf5;
+  border-radius: 6px;
+}
+.inspector-support-item blockquote {
+  border-left: 2px solid #c7d8bf;
+  margin: 6px 0;
+  padding-left: 9px;
+  font-size: 0.8125rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.inspector-support-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 6px;
+}
 
 /* Phase 0.5: Compact 2-bar paper navigation, collapsible rail, split PDF, and quick jump. */
 .sidebar-brand-row {

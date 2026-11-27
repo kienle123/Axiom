@@ -104,6 +104,19 @@ export interface SemanticReport {
   }[];
 }
 
+export interface SupportProposalResponse {
+  proposed: number;
+  skipped: number;
+  min_score: number;
+  proposals: {
+    id: string;
+    source: string;
+    target: string;
+    type: string;
+    score: number;
+  }[];
+}
+
 export interface Run {
   id: string;
   mode: string;

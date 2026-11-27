@@ -620,6 +620,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/documents/{document_id}/analysis/support/propose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Propose Support */
+        post: operations["propose_support_api_documents__document_id__analysis_support_propose_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/semantic-model": {
         parameters: {
             query?: never;
@@ -1207,6 +1224,31 @@ export interface components {
              * @default false
              */
             allow_download: boolean;
+        };
+        /** SupportProposalRequest */
+        SupportProposalRequest: {
+            /**
+             * Profile
+             * @default auto
+             */
+            profile: string;
+            /**
+             * Min Score
+             * @default 0.65
+             */
+            min_score: number;
+            /**
+             * Max Per Source
+             * @default 2
+             */
+            max_per_source: number;
+            /**
+             * Max Total
+             * @default 20
+             */
+            max_total: number;
+            /** Source Node Id */
+            source_node_id?: string | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -2441,6 +2483,41 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    propose_support_api_documents__document_id__analysis_support_propose_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SupportProposalRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
