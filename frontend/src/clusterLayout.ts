@@ -30,6 +30,7 @@ export type NodeVisual = {
   labelMinZoom: number;
   color: string;
   fill: string;
+  candidateFill: string;
 };
 
 export type SimNode = {
@@ -106,20 +107,20 @@ export function resolveClusterMode(
   return 'flow';
 }
 
-export function nodePalette(type: GraphNode['type']): { color: string; fill: string } {
+export function nodePalette(type: GraphNode['type']): { color: string; fill: string; candidateFill: string } {
   if (type === 'theorem' || type === 'lemma' || type === 'proposition' || type === 'corollary') {
-    return { color: '#685a92', fill: '#e6e1f2' };
+    return { color: '#4e3d82', fill: '#cfc4ea', candidateFill: '#ece6f8' };
   }
   if (type === 'proof' || type === 'derivation') {
-    return { color: '#896241', fill: '#f0e4d8' };
+    return { color: '#734a26', fill: '#e6cfb7', candidateFill: '#f5eadf' };
   }
   if (type === 'experiment' || type === 'experimental_claim') {
-    return { color: '#34747b', fill: '#d8ecef' };
+    return { color: '#1e5f68', fill: '#b8dfe4', candidateFill: '#dff1f4' };
   }
   if (type === 'source') {
-    return { color: '#716482', fill: '#e9e5ef' };
+    return { color: '#57486b', fill: '#d9d2e4', candidateFill: '#eeeaf4' };
   }
-  return { color: '#597953', fill: '#e2ecd9' };
+  return { color: '#3c6137', fill: '#c8dfba', candidateFill: '#e6f0df' };
 }
 
 export function computeNodeVisuals(
@@ -195,7 +196,7 @@ export function computeNodeVisuals(
       labelMinZoom = degree >= 6 ? 0.5 : 0.92;
     }
 
-    const { color, fill } = nodePalette(node.type);
+    const { color, fill, candidateFill } = nodePalette(node.type);
     visuals.set(node.id, {
       id: node.id,
       tier,
@@ -208,6 +209,7 @@ export function computeNodeVisuals(
       labelMinZoom,
       color,
       fill,
+      candidateFill,
     });
   }
 

@@ -233,7 +233,7 @@ export default function ClusterCanvas({
       const cam = camRef.current;
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.fillStyle = '#f9faf6';
+      ctx.fillStyle = '#f2f5ee';
       ctx.fillRect(0, 0, cssW, cssH);
 
       // Subtle Obsidian-like dot background synced with pan/zoom.
@@ -241,7 +241,7 @@ export default function ClusterCanvas({
       if (step >= 9) {
         const startX = ((cam.x % step) + step) % step;
         const startY = ((cam.y % step) + step) % step;
-        ctx.fillStyle = '#d9e0d5';
+        ctx.fillStyle = '#cdd7c8';
         for (let gx = startX; gx < cssW; gx += step) {
           for (let gy = startY; gy < cssH; gy += step) {
             ctx.fillRect(gx - 0.75, gy - 0.75, 1.5, 1.5);
@@ -277,16 +277,16 @@ export default function ClusterCanvas({
         const hasFocus = Boolean(focusId || hoveredEdgeId);
 
         const baseStroke = contra
-          ? '#98604d'
+          ? '#8d4834'
           : scattered
             ? isLit
-              ? '#975a16'
-              : '#c48a2c'
+              ? '#874e06'
+              : '#b57312'
             : isLit
-              ? '#2c5a4a'
-              : '#738e83';
+              ? '#1f4b3b'
+              : '#4a675c';
         const alpha =
-          edge.type === 'reported_in' ? (isLit ? 0.6 : 0.16) : hasFocus ? (isLit ? 0.96 : 0.14) : 0.72;
+          edge.type === 'reported_in' ? (isLit ? 0.65 : 0.18) : hasFocus ? (isLit ? 0.98 : 0.15) : 0.84;
 
         const { cx, cy } = edgeGeometry(a, b);
         const targetDist = Math.hypot(b.x - cx, b.y - cy) || 1;
@@ -298,7 +298,7 @@ export default function ClusterCanvas({
         ctx.globalAlpha = alpha;
         ctx.strokeStyle = baseStroke;
         ctx.lineWidth =
-          (isLit ? 2.2 : edge.type === 'reported_in' ? 1 : 1.45) / Math.max(0.55, Math.sqrt(cam.zoom));
+          (isLit ? 2.5 : edge.type === 'reported_in' ? 1 : 1.7) / Math.max(0.55, Math.sqrt(cam.zoom));
         if (edge.candidate) {
           ctx.setLineDash(scattered ? [3, 4] : [5, 4]);
         }
@@ -310,7 +310,7 @@ export default function ClusterCanvas({
         // Directional arrowhead.
         ctx.setLineDash([]);
         const angle = Math.atan2(ey - cy, ex - cx);
-        const headLen = isLit ? 8.5 : 6.8;
+        const headLen = isLit ? 9.5 : 7.5;
         ctx.fillStyle = baseStroke;
         ctx.beginPath();
         ctx.moveTo(ex, ey);
@@ -387,38 +387,46 @@ export default function ClusterCanvas({
 
         // Luminous outer ring for Tier 1 major results, hovered nodes, or selected node.
         if (vis.tier === 1 && !dim) {
-          ctx.fillStyle = vis.color + '1c';
-          ctx.beginPath();
-          ctx.arc(s.x, s.y, s.radius + 6, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        if (isSelected) {
-          ctx.strokeStyle = '#406e53';
-          ctx.lineWidth = 2.4;
-          ctx.beginPath();
-          ctx.arc(s.x, s.y, s.radius + 4.5, 0, Math.PI * 2);
-          ctx.stroke();
-        } else if (isHovered) {
           ctx.fillStyle = vis.color + '26';
           ctx.beginPath();
           ctx.arc(s.x, s.y, s.radius + 7, 0, Math.PI * 2);
           ctx.fill();
         }
+        if (isSelected) {
+          ctx.strokeStyle = '#23523a';
+          ctx.lineWidth = 2.8;
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, s.radius + 4.5, 0, Math.PI * 2);
+          ctx.stroke();
+        } else if (isHovered) {
+          ctx.fillStyle = vis.color + '2e';
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, s.radius + 7.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
 
-        // Main node circle (unreviewed candidates use dashed border & crisp white center).
-        ctx.fillStyle = node.candidate ? '#ffffff' : vis.fill;
+        // Main node circle with subtle lift shadow and distinct candidate/reviewed fill.
+        if (!dim) {
+          ctx.shadowColor = 'rgba(20, 36, 27, 0.14)';
+          ctx.shadowBlur = vis.tier === 1 ? 10 : 5;
+          ctx.shadowOffsetY = 2;
+        }
+        ctx.fillStyle = node.candidate ? vis.candidateFill : vis.fill;
         ctx.strokeStyle = vis.color;
-        ctx.lineWidth = vis.tier === 1 ? 2.5 : vis.tier === 2 ? 2 : 1.6;
-        if (node.candidate) ctx.setLineDash([4, 3]);
+        ctx.lineWidth = vis.tier === 1 ? 2.8 : vis.tier === 2 ? 2.2 : 1.8;
+        if (node.candidate) ctx.setLineDash([4.5, 3]);
         ctx.beginPath();
         ctx.arc(s.x, s.y, s.radius, 0, Math.PI * 2);
         ctx.fill();
+        ctx.shadowColor = 'transparent';
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetY = 0;
         ctx.stroke();
         ctx.setLineDash([]);
 
         // Center dot accent on major Tier-1 candidates so big headline claims stand out even unreviewed.
         if (vis.tier === 1 && node.candidate) {
-          ctx.fillStyle = vis.color + '38';
+          ctx.fillStyle = vis.color + '55';
           ctx.beginPath();
           ctx.arc(s.x, s.y, Math.max(4, s.radius * 0.42), 0, Math.PI * 2);
           ctx.fill();
@@ -437,10 +445,16 @@ export default function ClusterCanvas({
           const lineHeight = fontSize + 3;
           let ty = s.y + s.radius + 6;
           for (const line of lines) {
-            ctx.lineWidth = 3.5;
-            ctx.strokeStyle = isSelected ? '#dceadf' : 'rgba(249, 250, 246, 0.92)';
+            ctx.lineWidth = 4;
+            ctx.strokeStyle = isSelected ? '#cfe4d3' : 'rgba(242, 245, 238, 0.96)';
             ctx.strokeText(line, s.x, ty);
-            ctx.fillStyle = isSelected ? '#1f4430' : vis.tier === 1 ? '#1e3026' : '#35493e';
+            ctx.fillStyle = isSelected
+              ? '#143824'
+              : vis.tier === 1
+                ? '#112018'
+                : vis.tier === 2
+                  ? '#1e3328'
+                  : '#32473c';
             ctx.fillText(line, s.x, ty);
             ty += lineHeight;
           }
