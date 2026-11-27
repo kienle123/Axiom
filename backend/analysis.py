@@ -1,9 +1,11 @@
-"""Read-only source analysis previews and BM25 context retrieval."""
+"""Read-only source analysis previews and BM25/scattered-support retrieval."""
 
 from fastapi import HTTPException, Query
 
 from .analysis_cache import AnalysisCache, cache_path
+from .models import Extraction
 from .offline_pipeline import analyze, fingerprint
+from .semantic_retrieval import offline_support_evidence
 
 PROFILES = {"auto", "proof", "derivation", "experimental", "mixed"}
 
@@ -69,7 +71,20 @@ def register_analysis(app, store):
             raise HTTPException(422, str(exc)) from exc
         return {
             "query": q,
-            "method": "SQLite FTS5 BM25",
+            "method": "SQLite FTS5 BM25 (normalized)",
             "results": cache.search(info["key"], q, limit),
             "notice": "Relevance ranking retrieves source context; it does not establish a scientific dependency.",
+        }
+
+    @app.get("/api/documents/{document_id}/analysis/support")
+    def support_bundles(document_id: str, profile: str = "auto"):
+        try:
+            data, _, _ = document_analysis(store, document_id, profile)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        extraction = Extraction.model_validate(data["extraction"])
+        report = offline_support_evidence(data, extraction)
+        return {
+            **report,
+            "notice": "Scattered-support bundles retrieve multi-hop context for human review; they do not establish scientific dependencies.",
         }

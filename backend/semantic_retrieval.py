@@ -1,21 +1,38 @@
-"""Same-paper retrieval and source-anchored suggestions for offline review."""
+"""Same-paper scattered-support retrieval and source-anchored suggestions for offline review."""
 
 import hashlib
 import json
+import math
+import re
 import sqlite3
 import threading
 import time
+from collections import Counter, defaultdict
 from contextlib import closing
 from dataclasses import dataclass
 from itertools import islice
 
 from .chunking import Unit
+from .doc_graph import DocumentGraph
+from .local_nlp import ROLE_PRIORS, decompose_facets, has_guardrail_flags
+from .offline_indices import (
+    build_alias_index,
+    build_definition_glossary,
+    lookup_deterministic_matches,
+    search_tokens,
+)
 from .semantic_model import BATCH_SIZE, DIMENSIONS, MODEL, Encoder, SemanticUnavailable
 
 _RETRIEVAL_LOCK = threading.Lock()
 MIN_SIMILARITY = 0.40
 MAX_QUERIES_PER_KIND = 24
-MATCHES_PER_QUERY = 2
+MATCHES_PER_QUERY = 4
+RRF_K = 60.0
+SUBMODULAR_BETA = 0.25
+MARGINAL_MIN = 0.02
+MMR_THRESHOLD = 0.85
+MMR_PENALTY = 0.50
+
 QUERY_TYPES = {
     "theorem",
     "lemma",
@@ -29,6 +46,30 @@ QUERY_TYPES = {
     "mathematical_relation",
 }
 REFERENCE_KINDS = ("named_result", "unresolved_reference", "ambiguous_reference")
+_STOP_WORDS = {
+    "a",
+    "an",
+    "the",
+    "of",
+    "in",
+    "on",
+    "for",
+    "to",
+    "by",
+    "from",
+    "with",
+    "and",
+    "or",
+    "is",
+    "are",
+    "be",
+    "we",
+    "our",
+    "that",
+    "this",
+    "it",
+    "as",
+}
 
 
 @dataclass(frozen=True)
@@ -152,6 +193,18 @@ class Corpus:
         if len(self.vectors):
             self.vectors /= np.maximum(np.linalg.norm(self.vectors, axis=1, keepdims=True), 1e-12)
 
+        # Mean normalized vector per unit for sparse k-NN graph construction and MMR diversity.
+        self.unit_vectors: dict[str, list[float]] = {}
+        grouped: dict[str, list[int]] = defaultdict(list)
+        for idx, (chunk, _, _) in enumerate(self.rows):
+            grouped[chunk["unit_id"]].append(idx)
+        for unit_id, indices in grouped.items():
+            vec = self.vectors[indices].mean(axis=0)
+            norm = float(np.linalg.norm(vec))
+            if norm > 1e-12:
+                vec = vec / norm
+            self.unit_vectors[unit_id] = vec.tolist()
+
     @staticmethod
     def read_vector(row, text_len):
         if row is None:
@@ -169,6 +222,27 @@ class Corpus:
             return (offsets, matrix) if np.isfinite(matrix).all() else None
         except (TypeError, ValueError):
             return None
+
+    def score_text(
+        self, query_text: str, excluded: set[str], self_passages: set[str]
+    ) -> dict[str, tuple[float, dict]]:
+        if not self.rows:
+            return {}
+        query_tokens = [tokens for _, _, tokens in islice(self.encoder.windows(query_text), BATCH_SIZE)]
+        if not query_tokens:
+            return {}
+        scores = (self.vectors @ self.encoder.embed(query_tokens).T).max(axis=1)
+        by_unit: dict[str, tuple[float, dict]] = {}
+        for index, raw_score in enumerate(scores):
+            chunk, start, end = self.rows[index]
+            unit_id = chunk["unit_id"]
+            if unit_id in excluded or self_passages.intersection(a["passage_id"] for a in chunk["anchors"]):
+                continue
+            score = float(raw_score)
+            prev = by_unit.get(unit_id)
+            if prev is None or score > prev[0]:
+                by_unit[unit_id] = (score, {"chunk": chunk, "start": start, "end": end})
+        return by_unit
 
     def rank(self, query, limit, *, min_score=-1, excluded_units=()):
         if not self.rows:
@@ -214,6 +288,405 @@ class Corpus:
         return results
 
 
+def _build_bm25_index(chunks: list[dict]):
+    doc_tokens: list[list[str]] = []
+    df: Counter[str] = Counter()
+    for chunk in chunks:
+        toks = [t for t in search_tokens(chunk["text"]) if t not in _STOP_WORDS and len(t) >= 2]
+        doc_tokens.append(toks)
+        for tok in set(toks):
+            df[tok] += 1
+    n_docs = max(len(chunks), 1)
+    idf = {tok: math.log(1.0 + (n_docs - count + 0.5) / (count + 0.5)) for tok, count in df.items()}
+    avgdl = (sum(len(t) for t in doc_tokens) / n_docs) or 1.0
+    return doc_tokens, idf, avgdl
+
+
+def _bm25_best_span(chunk_text: str, q_terms: set[str]) -> tuple[int, int]:
+    """Select sentence span in chunk with highest query-token concentration."""
+    if not chunk_text:
+        return 0, 0
+    best_start, best_end, best_hits = 0, min(len(chunk_text), 480), -1
+    for m in re.finditer(r"[^.!?\n]+(?:[.!?]+|\n|$)", chunk_text):
+        span_text = m.group(0).strip()
+        if not span_text:
+            continue
+        toks = set(search_tokens(span_text))
+        hits = len(toks & q_terms)
+        if hits > best_hits:
+            best_hits = hits
+            best_start = m.start()
+            best_end = min(len(chunk_text), m.end())
+    return best_start, best_end
+
+
+def _bm25_channel(
+    chunks: list[dict],
+    doc_tokens: list[list[str]],
+    idf: dict[str, float],
+    avgdl: float,
+    facet_text: str,
+    excluded: set[str],
+    self_passages: set[str],
+) -> dict[str, tuple[float, dict]]:
+    q_toks = [t for t in search_tokens(facet_text) if t not in _STOP_WORDS and len(t) >= 2]
+    if not q_toks:
+        return {}
+    q_set = set(q_toks)
+    k1, b = 1.5, 0.75
+    best_by_unit: dict[str, tuple[float, dict]] = {}
+
+    for chunk, toks in zip(chunks, doc_tokens, strict=True):
+        unit_id = chunk["unit_id"]
+        if unit_id in excluded or self_passages.intersection(a["passage_id"] for a in chunk["anchors"]):
+            continue
+        if not toks:
+            continue
+        tf = Counter(toks)
+        dl = len(toks)
+        score = 0.0
+        for term in q_set:
+            f = tf.get(term, 0)
+            if not f:
+                continue
+            term_idf = idf.get(term, 0.5)
+            score += term_idf * (f * (k1 + 1.0)) / (f + k1 * (1.0 - b + b * dl / avgdl))
+        if score <= 0:
+            continue
+        start, end = _bm25_best_span(chunk["text"], q_set)
+        prev = best_by_unit.get(unit_id)
+        if prev is None or score > prev[0]:
+            best_by_unit[unit_id] = (score, {"chunk": chunk, "start": start, "end": end})
+    return best_by_unit
+
+
+def _cycle_risk(edges, source_unit_id: str, candidate_unit_id: str, node_units: dict[str, str]) -> bool:
+    """Check whether adding a reasoning dependency from source -> candidate closes a cycle."""
+    adj: dict[str, set[str]] = defaultdict(set)
+    for edge in edges:
+        if edge.type.value in ("requires", "derived_from", "proved_by"):
+            su = node_units.get(edge.source_key)
+            tu = node_units.get(edge.target_key)
+            if su and tu:
+                adj[su].add(tu)
+    pending = [candidate_unit_id]
+    visited = set()
+    while pending:
+        cur = pending.pop()
+        if cur == source_unit_id:
+            return True
+        if cur not in visited:
+            visited.add(cur)
+            pending.extend(adj.get(cur, ()))
+    return False
+
+
+def _rank_meta_bundles(
+    analysis: dict,
+    extraction,
+    *,
+    corpus: Corpus | None = None,
+    limit: int = MATCHES_PER_QUERY,
+    min_score: float = MIN_SIMILARITY,
+) -> list[dict]:
+    units_by_id = {u["id"]: u for u in analysis["units"]}
+    chunks = [
+        c for c in analysis["chunks"] if c["role"] not in ("section", "bibliography") and c.get("anchors")
+    ]
+    chunks_by_unit: dict[str, list[dict]] = defaultdict(list)
+    for c in chunks:
+        chunks_by_unit[c["unit_id"]].append(c)
+
+    alias_index = analysis.get("alias_index")
+    if alias_index is None:
+        alias_index = build_alias_index(analysis["units"])
+    glossary = analysis.get("definition_glossary")
+    if glossary is None:
+        glossary = build_definition_glossary(analysis["units"])
+
+    node_units = analysis.get("node_units") or {}
+    neighbors: dict[str, set[str]] = defaultdict(set)
+    for edge in extraction.edges:
+        left, right = node_units.get(edge.source_key), node_units.get(edge.target_key)
+        if left and right:
+            neighbors[left].add(right)
+            neighbors[right].add(left)
+
+    doc_tokens, idf, avgdl = _build_bm25_index(chunks)
+    unit_vectors = corpus.unit_vectors if corpus else None
+    doc_graph = DocumentGraph(
+        analysis["units"],
+        extraction.edges,
+        alias_index,
+        glossary,
+        unit_vectors=unit_vectors,
+        node_units=node_units,
+    )
+
+    non_content = {
+        u["id"]
+        for u in analysis["units"]
+        if u.get("role") in ("section", "bibliography") or not u.get("parts")
+    }
+    queries = review_queries(analysis, extraction)
+    suggestions: list[dict] = []
+
+    for query in queries:
+        q_unit = units_by_id.get(query.unit_id)
+        excluded = {query.unit_id, *neighbors.get(query.unit_id, ()), *non_content}
+        if q_unit and q_unit.get("goal_unit_id"):
+            excluded.add(q_unit["goal_unit_id"])
+        self_passages = {anchor["passage_id"] for anchor in query.anchors}
+        for uid_item, udata in units_by_id.items():
+            if any(part["passage_id"] in self_passages for part in udata.get("parts") or ()):
+                excluded.add(uid_item)
+
+        facets = decompose_facets(query.text, idf=idf)
+        if not facets:
+            facets = [
+                {"kind": "claim", "text": query.text, "weight": 1.0, "tokens": search_tokens(query.text)}
+            ]
+
+        # Track Stage 2 RRF scores per (facet_idx, unit_id), contributing channels, and best span.
+        facet_cov: dict[int, dict[str, float]] = {}
+        unit_rrf_total: dict[str, float] = defaultdict(float)
+        unit_channels: dict[str, set[str]] = defaultdict(set)
+        unit_best_facet: dict[str, tuple[float, str]] = {}
+        unit_best_span: dict[str, tuple[float, dict]] = {}
+        unit_det_score: dict[str, float] = {}
+        unit_minilm_score: dict[str, float] = {}
+
+        for f_idx, facet in enumerate(facets):
+            f_kind = facet["kind"]
+            f_text = facet["text"]
+            priors = ROLE_PRIORS.get(f_kind, {})
+
+            bm25_hits = _bm25_channel(chunks, doc_tokens, idf, avgdl, f_text, excluded, self_passages)
+            det_hits = lookup_deterministic_matches(f_text, f_kind, alias_index, glossary, excluded)
+            minilm_hits = corpus.score_text(f_text, excluded, self_passages) if corpus else {}
+
+            ranked_a = sorted(bm25_hits.items(), key=lambda kv: (-kv[1][0], kv[0]))
+            ranked_b = sorted(minilm_hits.items(), key=lambda kv: (-kv[1][0], kv[0]))
+            ranked_c = [(row["unit_id"], row) for row in det_hits]
+
+            rank_map_a = {uid_item: rank for rank, (uid_item, _) in enumerate(ranked_a, 1)}
+            rank_map_b = {uid_item: rank for rank, (uid_item, _) in enumerate(ranked_b, 1)}
+            rank_map_c = {uid_item: rank for rank, (uid_item, _) in enumerate(ranked_c, 1)}
+
+            if f_kind == "alias":
+                weights = (0.75, 0.85, 2.0)
+            elif f_kind == "definition":
+                weights = (1.0, 0.9, 1.8)
+            elif f_kind == "condition":
+                weights = (1.1, 1.1, 1.3)
+            else:
+                weights = (1.0, 1.25, 1.2)
+
+            cand_uids = set(rank_map_a) | set(rank_map_b) | set(rank_map_c)
+            f_scores: dict[str, float] = {}
+            for uid_item in cand_uids:
+                udata = units_by_id.get(uid_item)
+                if not udata:
+                    continue
+                prior = priors.get(udata.get("role", ""), 0.9)
+                rrf = 0.0
+                if uid_item in rank_map_a:
+                    rrf += weights[0] / (RRF_K + rank_map_a[uid_item])
+                    unit_channels[uid_item].add("bm25")
+                    _, meta = bm25_hits[uid_item]
+                    prev_span = unit_best_span.get(uid_item)
+                    if prev_span is None:
+                        unit_best_span[uid_item] = (1.0, meta)
+                if uid_item in rank_map_b:
+                    cos_score, meta = minilm_hits[uid_item]
+                    unit_minilm_score[uid_item] = max(unit_minilm_score.get(uid_item, 0.0), cos_score)
+                    if cos_score > 0.15:
+                        rrf += weights[1] / (RRF_K + rank_map_b[uid_item])
+                        unit_channels[uid_item].add("minilm")
+                        prev_span = unit_best_span.get(uid_item)
+                        if prev_span is None or cos_score >= prev_span[0]:
+                            unit_best_span[uid_item] = (cos_score, meta)
+                if uid_item in rank_map_c:
+                    det_row = next(r for r in det_hits if r["unit_id"] == uid_item)
+                    rrf += weights[2] / (RRF_K + rank_map_c[uid_item])
+                    unit_channels[uid_item].add(det_row["channel"])
+                    unit_det_score[uid_item] = max(unit_det_score.get(uid_item, 0.0), det_row["score"])
+                rrf *= prior
+                if rrf > 0:
+                    f_scores[uid_item] = rrf
+                    unit_rrf_total[uid_item] += rrf * facet["weight"]
+                    best_f = unit_best_facet.get(uid_item)
+                    if best_f is None or rrf * facet["weight"] > best_f[0]:
+                        unit_best_facet[uid_item] = (rrf * facet["weight"], f_kind)
+
+            max_f = max(f_scores.values(), default=0.0)
+            facet_cov[f_idx] = (
+                {uid_item: min(1.0, val / max_f) for uid_item, val in f_scores.items()} if max_f > 0 else {}
+            )
+
+        # Stage 3: Personalized PageRank over intra-document heterogeneous graph.
+        seeds: dict[str, float] = {f"u:{query.unit_id}": 1.0}
+        for ent_key in doc_graph.unit_entities.get(query.unit_id, ()):
+            seeds[f"e:{ent_key}"] = 0.6
+        for uid_item, score in sorted(unit_rrf_total.items(), key=lambda kv: (-kv[1], kv[0]))[:8]:
+            seeds[f"u:{uid_item}"] = max(seeds.get(f"u:{uid_item}", 0.0), min(score * 10.0, 0.8))
+        ppr_scores = doc_graph.personalized_pagerank(seeds)
+
+        # Pool candidates (apply E(q) exclusion & Stage 5 guardrail filtering before greedy selection).
+        top_rrf = [u for u, _ in sorted(unit_rrf_total.items(), key=lambda kv: (-kv[1], kv[0]))[:25]]
+        top_ppr = [
+            u
+            for u, val in sorted(ppr_scores.items(), key=lambda kv: (-kv[1], kv[0]))[:15]
+            if u not in excluded and val >= 0.12
+        ]
+        pool = list(dict.fromkeys(top_rrf + top_ppr))
+
+        eligible: list[str] = []
+        for uid_item in pool:
+            if uid_item in excluded or uid_item not in units_by_id or uid_item not in chunks_by_unit:
+                continue
+            udata = units_by_id[uid_item]
+            span_meta = unit_best_span.get(uid_item)
+            if span_meta is None:
+                chunk = chunks_by_unit[uid_item][0]
+                span_text = chunk["text"]
+                unit_best_span[uid_item] = (0.0, {"chunk": chunk, "start": 0, "end": len(span_text)})
+            else:
+                _, meta = span_meta
+                span_text = meta["chunk"]["text"][meta["start"] : meta["end"]] or meta["chunk"]["text"]
+
+            flags = has_guardrail_flags(span_text)
+            has_det = uid_item in unit_det_score
+            if (flags["negated"] or flags["future"] or flags["contrast"]) and not has_det:
+                continue
+            eligible.append(uid_item)
+
+        # Stage 4: Greedy monotone submodular coverage maximization + soft MMR penalty.
+        selected_uids: list[str] = []
+        uncovered = {f_idx: 1.0 for f_idx in range(len(facets))}
+        max_rrf = max(unit_rrf_total.values(), default=1.0) or 1.0
+
+        for _ in range(limit):
+            best_uid = None
+            best_gain = -1.0
+            for uid_item in eligible:
+                if uid_item in selected_uids:
+                    continue
+                gain = 0.0
+                for f_idx, facet in enumerate(facets):
+                    cov = facet_cov.get(f_idx, {}).get(uid_item, 0.0)
+                    gain += facet["weight"] * cov * uncovered[f_idx]
+                ppr = ppr_scores.get(uid_item, 0.0)
+                if uid_item not in unit_rrf_total and ppr > 0:
+                    unit_channels[uid_item].add("ppr")
+                gain += SUBMODULAR_BETA * ppr
+
+                if unit_vectors and selected_uids and uid_item in unit_vectors:
+                    uv = unit_vectors[uid_item]
+                    max_sim = max(
+                        (
+                            sum(a * b for a, b in zip(uv, unit_vectors[sel]))
+                            for sel in selected_uids
+                            if sel in unit_vectors
+                        ),
+                        default=0.0,
+                    )
+                    if max_sim > MMR_THRESHOLD:
+                        gain *= max(0.1, 1.0 - MMR_PENALTY * max_sim)
+
+                if gain > best_gain or (gain == best_gain and best_uid is not None and uid_item < best_uid):
+                    best_gain = gain
+                    best_uid = uid_item
+            if best_uid is None or best_gain < MARGINAL_MIN:
+                break
+            selected_uids.append(best_uid)
+            for f_idx in range(len(facets)):
+                cov = facet_cov.get(f_idx, {}).get(best_uid, 0.0)
+                uncovered[f_idx] *= 1.0 - cov
+
+        # Stage 5: Package support bundle with tight immutable anchors, bridges, and cycle warnings.
+        matches: list[dict] = []
+        for uid_item in selected_uids:
+            udata = units_by_id[uid_item]
+            unit = Unit(**{k: v for k, v in udata.items() if k not in ("text", "page")})
+            _, meta = unit_best_span[uid_item]
+            chunk = meta["chunk"]
+            c_start = chunk["start"] + meta["start"]
+            c_end = chunk["start"] + meta["end"]
+            anchors = unit.anchors(c_start, c_end) or unit.anchors(chunk["start"], chunk["end"])
+            if not anchors:
+                continue
+            page = next(
+                (part["page"] for part in unit.parts if part["passage_id"] == anchors[0].passage_id),
+                unit.page,
+            )
+
+            rrf_norm = min(1.0, unit_rrf_total.get(uid_item, 0.0) / max_rrf)
+            ppr = ppr_scores.get(uid_item, 0.0)
+            det = unit_det_score.get(uid_item, 0.0)
+            minilm_cos = unit_minilm_score.get(uid_item, 0.0)
+            combined = min(
+                1.0,
+                max(
+                    minilm_cos,
+                    det,
+                    0.65 * rrf_norm + 0.35 * ppr + (0.15 if len(unit_channels[uid_item]) >= 2 else 0.0),
+                ),
+            )
+            if combined < min_score:
+                continue
+
+            bridge = doc_graph.shortest_bridge_path(query.unit_id, uid_item)
+            if bridge:
+                unit_channels[uid_item].add("bridge")
+            channels = sorted(unit_channels[uid_item] or {"ppr"})
+            best_facet = unit_best_facet.get(uid_item, (0.0, "bridge" if bridge else "claim"))[1]
+
+            matches.append(
+                {
+                    "chunk_id": chunk["id"],
+                    "unit_id": uid_item,
+                    "role": unit.role,
+                    "label": unit.label,
+                    "page": page,
+                    "score": round(combined, 4),
+                    "anchors": [a.model_dump() for a in anchors[:3]],
+                    "facet": best_facet,
+                    "channels": channels,
+                    "bridge": bridge,
+                    "ppr_score": round(ppr, 4),
+                    "cycle_warning": _cycle_risk(extraction.edges, query.unit_id, uid_item, node_units),
+                }
+            )
+
+        if matches:
+            suggestions.append(
+                {
+                    "reason": query.reason,
+                    "page": query.page,
+                    "anchors": list(query.anchors),
+                    "matches": matches,
+                }
+            )
+    return suggestions
+
+
+def offline_support_evidence(analysis, extraction):
+    """Run CPU-only scattered-support meta-algorithm (Stages 0-5, no neural download required)."""
+    queries = review_queries(analysis, extraction)
+    if not queries:
+        return {"status": "no_queries", "model": "offline-meta-v1", "suggestions": []}
+    started = time.perf_counter()
+    suggestions = _rank_meta_bundles(analysis, extraction, corpus=None)
+    return {
+        "status": "complete",
+        "model": "offline-meta-v1",
+        "seconds": round(time.perf_counter() - started, 3),
+        "queries": len(queries),
+        "suggestions": suggestions,
+    }
+
+
 def review_evidence(analysis, extraction, model_dir, cache_file):
     queries = review_queries(analysis, extraction)
     if not queries:
@@ -224,30 +697,7 @@ def review_evidence(analysis, extraction, model_dir, cache_file):
         try:
             encoder = Encoder(model_dir)
             corpus = Corpus(analysis, encoder, cache_file)
-            by_node = analysis["node_units"]
-            neighbors = {}
-            for edge in extraction.edges:
-                left, right = by_node.get(edge.source_key), by_node.get(edge.target_key)
-                if left and right:
-                    neighbors.setdefault(left, set()).add(right)
-                    neighbors.setdefault(right, set()).add(left)
-            suggestions = []
-            for query in queries:
-                matches = corpus.rank(
-                    query,
-                    MATCHES_PER_QUERY,
-                    min_score=MIN_SIMILARITY,
-                    excluded_units=neighbors.get(query.unit_id, ()),
-                )
-                if matches:
-                    suggestions.append(
-                        {
-                            "reason": query.reason,
-                            "page": query.page,
-                            "anchors": list(query.anchors),
-                            "matches": matches,
-                        }
-                    )
+            suggestions = _rank_meta_bundles(analysis, extraction, corpus=corpus)
             return {
                 "status": "complete",
                 "model": MODEL,

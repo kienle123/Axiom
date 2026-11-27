@@ -6,8 +6,10 @@ import re
 import time
 
 from .chunking import CHUNK_VERSION, LABEL, MATH, SECTION, retrieval_chunks, structural_units
+from .doc_graph import GRAPH_VERSION
 from .local_nlp import identity, sentences
 from .models import ExtractedEdge, ExtractedNode, Extraction, NodeType
+from .offline_indices import INDICES_VERSION, build_alias_index, build_definition_glossary
 from .proof_links import (
     adjacent_derivations,
     calculation_cases,
@@ -19,7 +21,7 @@ from .proof_links import (
     syntheses,
 )
 
-PIPELINE_VERSION = "cpu-structure-v10"
+PIPELINE_VERSION = "cpu-structure-v11"
 REFERENCE = re.compile(
     r"\b(?P<kind>Theorems?|Lemmas?|Propositions?|Corollar(?:y|ies)|Claims?|Definitions?|Assumptions?|Equations?|Eqns?\.|Eqs?\.)(?:\s+\(?|\s*\()(?P<label>"
     + LABEL
@@ -43,6 +45,8 @@ def fingerprint(passages, profile):
     config = {
         "pipeline": PIPELINE_VERSION,
         "chunks": CHUNK_VERSION,
+        "indices": INDICES_VERSION,
+        "graph": GRAPH_VERSION,
         "nlp": identity(),
         "profile": profile,
         "passages": [(p["id"], p["text"], p["page"]) for p in passages],
@@ -1026,10 +1030,15 @@ def analyze(passages, profile="auto"):
     counts = {}
     for d in diagnostics:
         counts[d["kind"]] = counts.get(d["kind"], 0) + 1
+    unit_records = [u.record() for u in units]
+    alias_index = build_alias_index(unit_records)
+    definition_glossary = build_definition_glossary(unit_records)
     return {
         "version": PIPELINE_VERSION,
         "nlp": identity(),
-        "units": [u.record() for u in units],
+        "units": unit_records,
+        "alias_index": alias_index,
+        "definition_glossary": definition_glossary,
         "node_units": node_units,
         "chunks": chunks,
         "diagnostics": diagnostics,

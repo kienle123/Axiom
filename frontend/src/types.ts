@@ -94,6 +94,11 @@ export interface SemanticReport {
       page: number;
       score: number;
       anchors: Knowledge['anchors'];
+      facet?: string;
+      channels?: string[];
+      bridge?: string[];
+      ppr_score?: number;
+      cycle_warning?: boolean;
     }[];
   }[];
 }

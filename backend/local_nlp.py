@@ -6,12 +6,72 @@ import threading
 from functools import lru_cache
 
 from .chunking import LABEL
+from .offline_indices import search_normalize, search_tokens
 
 MODEL = "en_core_web_sm"
-NLP_VERSION = "spacy-rules-v3"
+NLP_VERSION = "spacy-rules-v4"
 _LOCK = threading.RLock()
 _EQUATION_ABBREVIATION = re.compile(r"\b(?:eqs?|eqns?)\.$", re.I)
 _REFERENCE_NUMBER = re.compile(rf"^\(?{LABEL}\)?(?=[\s,.;:)]|$)", re.I)
+_CONDITION_LEAD = re.compile(
+    r"^\s*(?:Assuming|Assume|Suppose|Under|Provided(?:\s+that)?|If|For\s+(?:any|all|every))\b",
+    re.I,
+)
+_LEADING_HEADER = re.compile(
+    rf"^(?:Theorem|Lemma|Proposition|Corollary|Claim|Definition|Assumption|Conjecture|Proof)\s*(?:{LABEL})?(?:\s*\([^)]*\))?[.:—]?\s*",
+    re.I,
+)
+_ALIAS_PHRASE = re.compile(
+    r"\b([A-Z][A-Za-z0-9\u00C0-\u024F'–—-]{2,}(?:[–—\-\s]+[A-Z][A-Za-z0-9\u00C0-\u024F'–—-]{2,})*)"
+    r"(?:\s+(?:theorem|lemma|conjecture|inequality|bound|criterion|principle|transition))?\b"
+)
+_NEGATED_RE = re.compile(r"\b(?:not|never|without|independent of|rather than|instead of)\b", re.I)
+_FUTURE_RE = re.compile(r"\b(?:will|plan to|propose to|intend to|future experiment)\b", re.I)
+_CONTRAST_RE = re.compile(
+    r"\b(?:unlike|similar to|similarly(?: to)?|see also|analogous to|along the same lines|along same lines|identical to)\b",
+    re.I,
+)
+
+ROLE_PRIORS: dict[str, dict[str, float]] = {
+    "condition": {
+        "assumption": 1.30,
+        "hypothesis": 1.25,
+        "theorem": 1.15,
+        "lemma": 1.15,
+        "proposition": 1.10,
+        "definition": 1.10,
+        "concept": 1.10,
+        "paragraph": 0.90,
+    },
+    "alias": {
+        "theorem": 1.35,
+        "lemma": 1.30,
+        "proposition": 1.25,
+        "corollary": 1.25,
+        "hypothesis": 1.25,
+        "claim": 1.15,
+        "concept": 1.15,
+        "paragraph": 0.75,
+    },
+    "definition": {
+        "definition": 1.35,
+        "concept": 1.35,
+        "assumption": 1.20,
+        "equation": 1.20,
+        "mathematical_relation": 1.20,
+        "paragraph": 0.95,
+    },
+    "claim": {
+        "theorem": 1.15,
+        "lemma": 1.15,
+        "proposition": 1.10,
+        "corollary": 1.05,
+        "claim": 1.05,
+        "proof": 1.00,
+        "derivation": 1.05,
+        "paragraph": 0.90,
+    },
+}
 
 
 @lru_cache(maxsize=1)
@@ -85,6 +145,71 @@ def identity():
     }
 
 
+def has_guardrail_flags(text: str) -> dict[str, bool]:
+    return {
+        "negated": bool(_NEGATED_RE.search(text)),
+        "future": bool(_FUTURE_RE.search(text)),
+        "contrast": bool(_CONTRAST_RE.search(text)),
+    }
+
+
+def decompose_facets(text: str, idf: dict[str, float] | None = None) -> list[dict]:
+    """Stage 1 syntactic clause and facet decomposition for scattered-support queries."""
+    cleaned = text.strip()
+    if not cleaned:
+        return []
+    nlp, _, _ = engine()
+    facets: list[dict] = []
+    seen_keys: set[tuple[str, str]] = set()
+    idf_map = idf or {}
+
+    def add_facet(kind: str, facet_text: str, base_weight: float) -> None:
+        trimmed = re.sub(r"\s+", " ", facet_text).strip(" .,:;")
+        norm = search_normalize(trimmed)
+        if not norm or len(norm) < 3 or (kind, norm) in seen_keys:
+            return
+        seen_keys.add((kind, norm))
+        toks = [t for t in search_tokens(trimmed) if len(t) >= 2]
+        mean_idf = (sum(idf_map.get(t, 1.0) for t in toks) / len(toks)) if toks else 1.0
+        weight = round(base_weight * max(0.75, min(2.0, mean_idf)), 4)
+        facets.append({"kind": kind, "text": trimmed, "weight": weight, "tokens": toks})
+
+    with _LOCK:
+        doc = nlp(cleaned[:3000])
+        for sent in doc.sents:
+            stext = sent.text.strip()
+            if _CONDITION_LEAD.match(stext):
+                add_facet("condition", stext, 1.35)
+                # Also inspect subordinate noun phrases inside condition clauses.
+                for chunk in sent.noun_chunks:
+                    if len(chunk.text.strip()) >= 4 and not chunk.root.is_stop:
+                        add_facet("definition", chunk.text, 1.05)
+
+        for hit in _ALIAS_PHRASE.finditer(_LEADING_HEADER.sub("", cleaned[:1500])):
+            phrase = hit.group(0).strip()
+            words = phrase.split()
+            if (len(words) >= 2 or "-" in phrase or "\u2013" in phrase) and len(phrase) >= 5:
+                add_facet("alias", phrase, 1.45)
+
+        noun_scores: list[tuple[float, str]] = []
+        for chunk in doc.noun_chunks:
+            ctext = _LEADING_HEADER.sub("", chunk.text).strip()
+            if len(ctext) < 4 or chunk.root.is_stop:
+                continue
+            toks = [t for t in search_tokens(ctext) if len(t) >= 2]
+            if not toks:
+                continue
+            score = sum(idf_map.get(t, 1.0) for t in toks) / len(toks)
+            noun_scores.append((score, ctext))
+        noun_scores.sort(key=lambda item: (-item[0], item[1]))
+        for _, phrase in noun_scores[:4]:
+            add_facet("definition", phrase, 1.0)
+
+    core = _LEADING_HEADER.sub("", cleaned).strip()
+    add_facet("claim", core if len(core) >= 8 else cleaned, 1.1)
+    return facets
+
+
 def sentences(texts):
     nlp, dependency, matcher = engine()
     result = []
@@ -106,28 +231,13 @@ def sentences(texts):
                     spans.append(sentence)
             for sentence in spans:
                 text = sentence.text
+                flags = has_guardrail_flags(text)
                 rows.append(
                     {
                         "start": sentence.start_char,
                         "end": sentence.end_char,
                         "text": text,
-                        "negated": bool(
-                            re.search(
-                                r"\b(?:not|never|without|independent of|rather than|instead of)\b", text, re.I
-                            )
-                        ),
-                        "future": bool(
-                            re.search(
-                                r"\b(?:will|plan to|propose to|intend to|future experiment)\b", text, re.I
-                            )
-                        ),
-                        "contrast": bool(
-                            re.search(
-                                r"\b(?:unlike|similar to|similarly(?: to)?|see also|analogous to|along the same lines|along same lines|identical to)\b",
-                                text,
-                                re.I,
-                            )
-                        ),
+                        **flags,
                         "dependency_matches": len(dependency(sentence.as_doc())),
                         "input_spans": [
                             {

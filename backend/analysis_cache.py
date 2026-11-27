@@ -2,7 +2,6 @@
 
 import json
 import os
-import re
 import sqlite3
 import sys
 import threading
@@ -10,9 +9,33 @@ import time
 from pathlib import Path
 
 from .locations import application_support
+from .offline_indices import search_normalize, search_tokens
 
 _LOCK = threading.RLock()
-CACHE_VERSION = 1
+CACHE_VERSION = 2
+
+_STOP_WORDS = {
+    "a",
+    "an",
+    "the",
+    "of",
+    "in",
+    "on",
+    "for",
+    "to",
+    "by",
+    "from",
+    "with",
+    "and",
+    "or",
+    "is",
+    "are",
+    "be",
+    "we",
+    "our",
+    "that",
+    "this",
+}
 
 
 def cache_path(root):
@@ -40,13 +63,23 @@ class AnalysisCache:
         try:
             db.execute("PRAGMA foreign_keys=ON")
             db.execute("PRAGMA journal_mode=WAL")
+            cols = {row["name"] for row in db.execute("PRAGMA table_info(chunks)").fetchall()}
+            if cols and "search_text" not in cols:
+                # Disposable cache upgrade (v1 -> v2): drop old tables cleanly.
+                db.executescript("""
+                    DROP TRIGGER IF EXISTS chunks_ai;
+                    DROP TRIGGER IF EXISTS chunks_ad;
+                    DROP TABLE IF EXISTS chunk_search;
+                    DROP TABLE IF EXISTS chunks;
+                    DROP TABLE IF EXISTS entries;
+                """)
             db.executescript("""
         CREATE TABLE IF NOT EXISTS entries(key TEXT PRIMARY KEY, created REAL NOT NULL, payload TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS chunks(id INTEGER PRIMARY KEY,entry_key TEXT NOT NULL REFERENCES entries(key) ON DELETE CASCADE,chunk_id TEXT NOT NULL,unit_id TEXT NOT NULL,role TEXT NOT NULL,label TEXT,section TEXT,page INTEGER,text TEXT NOT NULL,anchors TEXT NOT NULL,UNIQUE(entry_key,chunk_id));
+        CREATE TABLE IF NOT EXISTS chunks(id INTEGER PRIMARY KEY,entry_key TEXT NOT NULL REFERENCES entries(key) ON DELETE CASCADE,chunk_id TEXT NOT NULL,unit_id TEXT NOT NULL,role TEXT NOT NULL,label TEXT,section TEXT,page INTEGER,text TEXT NOT NULL,search_text TEXT NOT NULL DEFAULT '',anchors TEXT NOT NULL,UNIQUE(entry_key,chunk_id));
         CREATE INDEX IF NOT EXISTS chunk_entry ON chunks(entry_key);
-        CREATE VIRTUAL TABLE IF NOT EXISTS chunk_search USING fts5(text,content='chunks',content_rowid='id');
-        CREATE TRIGGER IF NOT EXISTS chunks_ai AFTER INSERT ON chunks BEGIN INSERT INTO chunk_search(rowid,text) VALUES(new.id,new.text); END;
-        CREATE TRIGGER IF NOT EXISTS chunks_ad AFTER DELETE ON chunks BEGIN INSERT INTO chunk_search(chunk_search,rowid,text) VALUES('delete',old.id,old.text); END;
+        CREATE VIRTUAL TABLE IF NOT EXISTS chunk_search USING fts5(search_text,content='chunks',content_rowid='id');
+        CREATE TRIGGER IF NOT EXISTS chunks_ai AFTER INSERT ON chunks BEGIN INSERT INTO chunk_search(rowid,search_text) VALUES(new.id,new.search_text); END;
+        CREATE TRIGGER IF NOT EXISTS chunks_ad AFTER DELETE ON chunks BEGIN INSERT INTO chunk_search(chunk_search,rowid,search_text) VALUES('delete',old.id,old.search_text); END;
             """)
         except sqlite3.DatabaseError as exc:
             db.close()
@@ -77,7 +110,7 @@ class AnalysisCache:
                     db.execute("INSERT OR IGNORE INTO entries VALUES(?,?,?)", (key, time.time(), payload))
                     for chunk in data["chunks"]:
                         db.execute(
-                            "INSERT OR IGNORE INTO chunks(entry_key,chunk_id,unit_id,role,label,section,page,text,anchors) VALUES(?,?,?,?,?,?,?,?,?)",
+                            "INSERT OR IGNORE INTO chunks(entry_key,chunk_id,unit_id,role,label,section,page,text,search_text,anchors) VALUES(?,?,?,?,?,?,?,?,?,?)",
                             (
                                 key,
                                 chunk["id"],
@@ -87,6 +120,7 @@ class AnalysisCache:
                                 chunk["section"],
                                 chunk["page"],
                                 chunk["text"],
+                                search_normalize(chunk["text"]),
                                 json.dumps(chunk["anchors"], ensure_ascii=False),
                             ),
                         )
@@ -106,10 +140,13 @@ class AnalysisCache:
                 db.close()
 
     def search(self, key, query, limit=12):
-        tokens = re.findall(r"\w+", query, flags=re.UNICODE)[:30]
+        raw_tokens = search_tokens(query)[:30]
+        content_tokens = [t for t in raw_tokens if t not in _STOP_WORDS and len(t) >= 2]
+        tokens = content_tokens or raw_tokens
         if not tokens:
             return []
-        match = " OR ".join('"' + t + '"' for t in tokens)
+        unique = list(dict.fromkeys(tokens))[:30]
+        match = " OR ".join('"' + t.replace('"', "") + '"' for t in unique)
         db = self.connect()
         try:
             rows = db.execute(

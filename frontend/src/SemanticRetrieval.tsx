@@ -132,8 +132,18 @@ export function SemanticEvidence({
                     </strong>
                     <span>
                       p. {match.page} · similarity {match.score.toFixed(2)}
+                      {match.facet ? ` · ${humanize(match.facet)}` : ''}
+                      {match.channels?.length ? ` · ${match.channels.join('+')}` : ''}
                     </span>
                   </div>
+                  {match.bridge && match.bridge.length > 0 && (
+                    <p className="subtle">Bridge path: {match.bridge.join(' → ')}</p>
+                  )}
+                  {match.cycle_warning && (
+                    <p className="subtle">
+                      Note: connecting this candidate would form a cycle; inspect goal/premise direction.
+                    </p>
+                  )}
                   {match.anchors.map((anchor, index) => (
                     <div key={index}>
                       <blockquote>{anchor.quote}</blockquote>
