@@ -91,22 +91,30 @@ export function SemanticSetup({
 export function SemanticEvidence({
   report,
   onSource,
+  title = 'Semantic source candidates',
+  defaultOpen = false,
 }: {
   report?: SemanticReport;
   onSource: (id: string) => void;
+  title?: string;
+  defaultOpen?: boolean;
 }) {
   if (!report) return null;
   if (report.status === 'unavailable')
     return <p className="analysis-note">{report.message} Axiom ran standard offline extraction.</p>;
   const count = report.suggestions.reduce((sum, suggestion) => sum + suggestion.matches.length, 0);
   return (
-    <details className="semantic-evidence">
-      <summary>Semantic source candidates · {count}</summary>
+    <details className="semantic-evidence" open={defaultOpen || undefined}>
+      <summary>
+        {title} · {count}
+      </summary>
       {!count ? (
         <p>
           {report.status === 'no_queries'
             ? 'No isolated nodes or unresolved reference cues were available to search.'
-            : 'MiniLM found no passages above the relevance cutoff.'}
+            : report.model === 'offline-meta-v1'
+              ? 'No scattered-support candidates exceeded the relevance cutoff.'
+              : 'MiniLM found no passages above the relevance cutoff.'}
         </p>
       ) : (
         <>

@@ -56,7 +56,9 @@ export default function OfflineAnalysis({
     [limit, setLimit] = useState(50),
     [query, setQuery] = useState(''),
     [hits, setHits] = useState<Hit[] | null>(null),
-    [searching, setSearching] = useState(false);
+    [searching, setSearching] = useState(false),
+    [supportReport, setSupportReport] = useState<SemanticReport | null>(null),
+    [supportLoading, setSupportLoading] = useState(false);
   useEffect(() => {
     let live = true;
     setLoading(true);
@@ -76,10 +78,33 @@ export default function OfflineAnalysis({
     };
   }, [documentId, limit]);
   useEffect(() => {
+    if (semantic?.status === 'complete') {
+      setSupportReport(null);
+      setSupportLoading(false);
+      return;
+    }
+    let live = true;
+    setSupportLoading(true);
+    api<SemanticReport>(`/documents/${documentId}/analysis/support`)
+      .then((r) => {
+        if (live) setSupportReport(r);
+      })
+      .catch(() => {
+        if (live) setSupportReport(null);
+      })
+      .finally(() => {
+        if (live) setSupportLoading(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [documentId, semantic]);
+  useEffect(() => {
     setHits(null);
     setQuery('');
     setData(null);
     setLimit(50);
+    setSupportReport(null);
   }, [documentId]);
   async function search() {
     setSearching(true);
@@ -108,7 +133,21 @@ export default function OfflineAnalysis({
         </div>
         <ShieldCheck size={25} />
       </div>
-      <SemanticEvidence report={semantic} onSource={onSource} />
+      {supportLoading && !supportReport && (
+        <p role="status" className="subtle">
+          Computing offline scattered-support bundles…
+        </p>
+      )}
+      <SemanticEvidence
+        report={semantic?.status === 'complete' ? semantic : (supportReport ?? semantic)}
+        title={
+          semantic?.status === 'complete'
+            ? 'Semantic + scattered-support candidates'
+            : 'Offline scattered-support candidates'
+        }
+        defaultOpen={true}
+        onSource={onSource}
+      />
       <SourceMath documentId={documentId} onChanged={onChanged} />
       {error && (
         <p role="alert" className="error-copy">

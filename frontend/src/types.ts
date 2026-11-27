@@ -82,6 +82,7 @@ export interface Graph {
 
 export interface SemanticReport {
   status: 'complete' | 'unavailable' | 'no_queries';
+  model?: string;
   message?: string;
   suggestions: {
     reason: string;
