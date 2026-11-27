@@ -551,6 +551,24 @@ export interface paths {
         patch: operations["link_citation_api_citations__citation_id__patch"];
         trace?: never;
     };
+    "/api/documents/{document_id}/cross-paper-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Cross Paper Links */
+        get: operations["cross_paper_links_api_documents__document_id__cross_paper_links_get"];
+        put?: never;
+        /** Propose Cross Paper */
+        post: operations["propose_cross_paper_api_documents__document_id__cross_paper_links_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/documents/{document_id}/analysis": {
         parameters: {
             query?: never;
@@ -2259,6 +2277,68 @@ export interface operations {
                 "application/json": components["schemas"]["CitationLink"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cross_paper_links_api_documents__document_id__cross_paper_links_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    propose_cross_paper_api_documents__document_id__cross_paper_links_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

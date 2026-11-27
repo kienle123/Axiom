@@ -6,12 +6,13 @@ from urllib.parse import quote
 
 from fastapi import HTTPException
 
+from .cross_paper import discover_cross_paper_links, propose_cross_paper_links
 from .models import StrictModel
 from .parsing import normalize
 from .store import dump, now, revision, uid
 
-PARSER_VERSION = "numbered-bibliography-v1"
-MARKER = re.compile(r"(?m)^\s*(?:\[(\d{1,4})\]|(\d{1,4})\.)\s+")
+PARSER_VERSION = "bibliography-v2"
+MARKER = re.compile(r"(?m)^\s*(?:\[(\d{1,4}|[A-Za-z][A-Za-z0-9+.:_-]{1,20})\]|(\d{1,4})\.)\s+")
 YEAR = re.compile(r"\b(?:18|19|20)\d{2}\b")
 SECTION = re.compile(
     r"^(?:Methods|Acknowledg\w*|Supplementary\s+(?:Information|Material)|Extended Data)\s*$", re.I
@@ -72,7 +73,11 @@ def parse_references(blocks):
             references_section = False
             continue
         matches = list(MARKER.finditer(raw))
-        matches = [m for m in matches if m.group(1) or references_section or block["page"] >= max_page * 0.6]
+        matches = [
+            m
+            for m in matches
+            if (m.group(1) and m.group(1).isdigit()) or references_section or block["page"] >= max_page * 0.6
+        ]
         if matches:
             prefix = raw[: matches[0].start()].strip()
             if current and len(prefix) > 8:
@@ -82,8 +87,9 @@ def parse_references(blocks):
                 text = raw[
                     match.start() : matches[index + 1].start() if index + 1 < len(matches) else len(raw)
                 ].strip()
+                raw_label = match.group(1) or match.group(2)
                 current = {
-                    "label": str(int(match.group(1) or match.group(2))),
+                    "label": str(int(raw_label)) if raw_label.isdigit() else raw_label,
                     "anchors": [{"passage_id": block["id"], "quote": normalize(text)}],
                 }
         elif current and len(raw.strip()) > 8:
@@ -156,7 +162,7 @@ def register_citations(app, store):
             }
             rows = []
             for row in db.execute(
-                "SELECT * FROM citations WHERE document_id=? ORDER BY CAST(label AS INTEGER),created_at",
+                "SELECT * FROM citations WHERE document_id=? ORDER BY CASE WHEN label GLOB '[0-9]*' THEN 0 ELSE 1 END, CAST(label AS INTEGER), label, created_at",
                 (document_id,),
             ):
                 entry = dict(row)
@@ -195,3 +201,18 @@ def register_citations(app, store):
                 "User-selected paper match; no automatic bibliographic identity inferred",
             )
             return {"id": citation_id, "version": row["version"] + 1}
+
+    @app.get("/api/documents/{document_id}/cross-paper-links")
+    def cross_paper_links(document_id: str):
+        with store.connect() as db:
+            if not db.execute("SELECT id FROM documents WHERE id=?", (document_id,)).fetchone():
+                raise HTTPException(404, "Paper not found")
+            return discover_cross_paper_links(db, document_id)
+
+    @app.post("/api/documents/{document_id}/cross-paper-links")
+    def propose_cross_paper(document_id: str):
+        with store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute("SELECT id FROM documents WHERE id=?", (document_id,)).fetchone():
+                raise HTTPException(404, "Paper not found")
+            return propose_cross_paper_links(db, document_id)
