@@ -90,6 +90,28 @@ def format_edge_record(
         "human_authored",
         evidence.get("human_authored", not pending and not origin_proposal),
     )
+    raw_origin = meta_payload.get("origin") or evidence.get("origin")
+    if not raw_origin:
+        rationale_text = str(item.get("rationale") or "")
+        if item["human_authored"]:
+            raw_origin = "user"
+        elif rationale_text.startswith("Suggested by offline scattered-support retrieval"):
+            raw_origin = "scattered_support"
+        elif rationale_text.startswith("Inferred named-result dependency:"):
+            raw_origin = "extraction_inferred"
+        elif rationale_text.startswith("Cites ["):
+            raw_origin = "cross_paper"
+        else:
+            raw_origin = "extraction"
+    item["origin"] = raw_origin
+    item["inferred"] = bool(
+        meta_payload.get(
+            "inferred",
+            evidence.get(
+                "inferred", raw_origin in ("scattered_support", "extraction_inferred", "cross_paper")
+            ),
+        )
+    )
     item["version"] = (
         row["version"]
         if pending

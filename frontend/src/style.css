@@ -5643,6 +5643,86 @@ h1 {
   gap: 10px;
   margin-top: 6px;
 }
+.connection-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 1px 0 5px;
+}
+.connection-badges .connection-pending {
+  margin: 0;
+}
+.connection-origin-badge,
+.edge-origin-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 550;
+  line-height: 1.4;
+  border: 1px solid #d5e0cc;
+  background: #f4f7f1;
+  color: #556b48;
+}
+.connection-origin-badge.scattered_support,
+.edge-origin-pill.scattered_support {
+  border-color: #e8c888;
+  background: #fdf5e6;
+  color: #8f5b10;
+}
+.connection-origin-badge.extraction_inferred,
+.edge-origin-pill.extraction_inferred {
+  border-color: #cfe0d8;
+  background: #f0f6f3;
+  color: #3f6859;
+}
+.connection-origin-badge.cross_paper,
+.edge-origin-pill.cross_paper {
+  border-color: #cbd7e6;
+  background: #f1f5fa;
+  color: #3d5a7c;
+}
+.edge-review-head {
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 4px;
+}
+.link-editor-origin {
+  margin: 0 0 12px;
+}
+.canvas-edge-legend {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 9px;
+  border-radius: 6px;
+  border: 1px solid #dce5d4;
+  background: rgba(249, 250, 246, 0.94);
+  font-size: 0.7rem;
+  color: #5c7150;
+  pointer-events: none;
+}
+.canvas-edge-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.edge-swatch {
+  display: inline-block;
+  width: 16px;
+  height: 0;
+  border-top: 2px solid #547469;
+}
+.edge-swatch.scattered {
+  border-top: 2px dotted #c48a2c;
+}
 
 /* Phase 0.5: Compact 2-bar paper navigation, collapsible rail, split PDF, and quick jump. */
 .sidebar-brand-row {

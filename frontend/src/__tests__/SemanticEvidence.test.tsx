@@ -160,7 +160,18 @@ describe('SemanticEvidence', () => {
           node={isoNode}
           graph={{
             nodes: [isoNode, linkedPeer, newPeer],
-            edges: [{ id: 'e-1', source: 'n-iso', target: 'n-linked', type: 'requires', rationale: '' }],
+            edges: [
+              {
+                id: 'e-1',
+                source: 'n-iso',
+                target: 'n-linked',
+                type: 'requires',
+                origin: 'scattered_support',
+                inferred: true,
+                candidate: true,
+                rationale: 'Suggested by offline scattered-support retrieval (score 0.88).',
+              },
+            ],
           }}
           passages={passages}
           busy={false}
@@ -180,6 +191,8 @@ describe('SemanticEvidence', () => {
       </CitationContext.Provider>,
     );
 
+    expect(screen.getByText('Gaps suggestion')).toBeInTheDocument();
+    expect(screen.getByText('Gaps scattered-support proposal · requires')).toBeInTheDocument();
     expect(screen.getByText('Suggested scattered support · 1')).toBeInTheDocument();
     expect(screen.queryByText('Definition 1. Already linked.')).not.toBeInTheDocument();
     expect(screen.getByText('Theorem 3.5. Suggested premise.')).toBeInTheDocument();

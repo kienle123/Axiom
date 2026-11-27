@@ -31,7 +31,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { Graph, GraphEdge, GraphNode } from './types';
-import { humanize } from './types';
+import { edgeOrigin, humanize } from './types';
 import { CitedText } from './Citations';
 import { compactNodeName, nodeName, nodeSummary } from './graphPresentation';
 import { dependency, flowLabel, type GraphMode } from './graphNavigation';
@@ -304,7 +304,17 @@ function GraphCanvas({
       graph.edges.map((e, index) => {
         const relation = dependency(e);
         const compact = presentation === 'compact';
-        const color = compact ? (e.type === 'contradicts' ? '#98604d' : '#547469') : '#9aafa8';
+        const origin = edgeOrigin(e);
+        const scattered = origin === 'scattered_support';
+        const color = scattered
+          ? compact
+            ? '#b7791f'
+            : '#c48a2c'
+          : compact
+            ? e.type === 'contradicts'
+              ? '#98604d'
+              : '#547469'
+            : '#9aafa8';
         const hoverActive = hoverNeighborhood?.edges.has(e.id);
         const hoverDim = hoverNeighborhood && !hoverActive;
         const incident = hoverActive || selected === e.source || selected === e.target;
@@ -323,20 +333,28 @@ function GraphCanvas({
           interactionWidth: compact ? 12 : 20,
           style: {
             stroke:
-              e.type === 'contradicts' ? (compact ? color : '#c16956') : hoverActive ? '#355d48' : color,
+              e.type === 'contradicts'
+                ? compact
+                  ? color
+                  : '#c16956'
+                : hoverActive
+                  ? scattered
+                    ? '#975a16'
+                    : '#355d48'
+                  : color,
             strokeWidth: hoverActive ? 2.5 : e.type === 'reported_in' ? 1 : compact && incident ? 2.6 : 1.8,
             opacity: hoverDim ? 0.18 : baseOpacity,
-            strokeDasharray: e.candidate ? '4 4' : undefined,
+            strokeDasharray: e.candidate ? (scattered ? '2 4' : '4 4') : undefined,
           },
           labelStyle: {
             fontSize: '0.875rem',
-            fill: compact ? '#536d63' : '#6f817c',
+            fill: scattered ? '#8c5a12' : compact ? '#536d63' : '#6f817c',
             opacity: hoverDim ? 0.2 : 1,
           },
           labelBgStyle: { fill: '#f8f9f6', fillOpacity: 0.95 },
           markerEnd: {
             type: MarkerType.ArrowClosed,
-            color: hoverActive ? '#355d48' : color,
+            color: hoverActive ? (scattered ? '#975a16' : '#355d48') : color,
             width: compact ? 10 : 13,
             height: compact ? 10 : 13,
           },
@@ -400,6 +418,7 @@ function GraphCanvas({
       observer.disconnect();
     };
   }, [instance, presentation]);
+  const hasScatteredEdges = graph.edges.some((e) => edgeOrigin(e) === 'scattered_support');
   return (
     <div className="paper-graph-canvas" ref={container}>
       <ReactFlow
@@ -450,6 +469,18 @@ function GraphCanvas({
           maskColor="rgba(247,249,246,.7)"
         />
       </ReactFlow>
+      {hasScatteredEdges && (
+        <div className="canvas-edge-legend" aria-label="Edge origin legend">
+          <span>
+            <i className="edge-swatch" />
+            Extract
+          </span>
+          <span>
+            <i className="edge-swatch scattered" />
+            Gaps support
+          </span>
+        </div>
+      )}
       {dock && (
         <div className="canvas-dock" role="toolbar" aria-label="Graph canvas controls">
           <div className="dock-group" role="group" aria-label="Graph scope">

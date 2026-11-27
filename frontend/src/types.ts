@@ -27,6 +27,8 @@ export interface GraphNode extends Knowledge {
   graph_version?: number;
 }
 
+export type EdgeOrigin = 'extraction' | 'extraction_inferred' | 'scattered_support' | 'cross_paper' | 'user';
+
 export interface GraphEdge {
   id: string;
   source: string;
@@ -35,6 +37,8 @@ export interface GraphEdge {
   rationale: string;
   candidate?: boolean;
   structural?: boolean;
+  origin?: EdgeOrigin;
+  inferred?: boolean;
   version?: number;
   graph_version?: number;
   document_id?: string | null;
@@ -42,6 +46,29 @@ export interface GraphEdge {
   retained?: boolean;
   human_authored?: boolean;
   anchors?: Anchor[];
+}
+
+export function edgeOrigin(edge: Pick<GraphEdge, 'origin' | 'human_authored' | 'rationale'>): EdgeOrigin {
+  if (edge.origin) return edge.origin;
+  if (edge.human_authored) return 'user';
+  const rationale = edge.rationale || '';
+  if (rationale.startsWith('Suggested by offline scattered-support retrieval')) return 'scattered_support';
+  if (rationale.startsWith('Inferred named-result dependency:')) return 'extraction_inferred';
+  if (rationale.startsWith('Cites [')) return 'cross_paper';
+  return 'extraction';
+}
+
+export function edgeOriginLabel(
+  edge: Pick<GraphEdge, 'origin' | 'human_authored' | 'rationale' | 'candidate'>,
+): string {
+  const origin = edgeOrigin(edge);
+  if (origin === 'user') return 'User-added';
+  if (origin === 'scattered_support')
+    return edge.candidate ? 'Gaps scattered-support proposal' : 'Gaps scattered-support link';
+  if (origin === 'cross_paper') return edge.candidate ? 'Cross-paper proposal' : 'Cross-paper link';
+  if (origin === 'extraction_inferred')
+    return edge.candidate ? 'Inferred alias proposal' : 'Inferred alias link';
+  return edge.candidate ? 'Extraction proposal' : 'Extracted link';
 }
 
 export type NodePresentation = {

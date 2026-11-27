@@ -238,6 +238,7 @@ def test_propose_support_links_endpoint_creates_pending_edges_and_skips_duplicat
     graph = client.get(f"/api/graph?document_id={doc_id}").json()
     edge = next(e for e in graph["edges"] if e["id"] == first_prop["id"])
     assert edge["candidate"] is True
+    assert edge.get("origin") == "scattered_support"
     assert edge.get("inferred") is True
     assert edge["anchors"]
     assert "Suggested by offline scattered-support retrieval" in edge["rationale"]
@@ -247,6 +248,27 @@ def test_propose_support_links_endpoint_creates_pending_edges_and_skips_duplicat
     second.raise_for_status()
     assert second.json()["proposed"] == 0
     assert second.json()["skipped"] >= res["proposed"]
+
+    # Accepting the endpoint nodes and scattered-support edge preserves origin/inferred metadata.
+    nodes_by_id = {n["id"]: n for n in graph["nodes"]}
+    for endpoint_id in (first_prop["source"], first_prop["target"]):
+        node = nodes_by_id[endpoint_id]
+        if node["candidate"]:
+            rv = client.post(
+                f"/api/proposals/{endpoint_id}/review",
+                json={"action": "accept", "expected_version": node["version"]},
+            )
+            rv.raise_for_status()
+    rv_edge = client.post(
+        f"/api/proposals/{first_prop['id']}/review",
+        json={"action": "accept", "expected_version": edge["version"]},
+    )
+    rv_edge.raise_for_status()
+    accepted_graph = client.get(f"/api/graph?document_id={doc_id}").json()
+    accepted_edge = next(e for e in accepted_graph["edges"] if e["id"] == first_prop["id"])
+    assert accepted_edge["candidate"] is False
+    assert accepted_edge["origin"] == "scattered_support"
+    assert accepted_edge["inferred"] is True
 
 
 def test_offline_benchmark_cli_metrics():

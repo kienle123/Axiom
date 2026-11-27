@@ -200,6 +200,7 @@ def propose_support_links(
                 "type": "requires",
                 "rationale": rationale,
                 "anchors": anchors,
+                "origin": "scattered_support",
                 "inferred": True,
             }
             prop_id = uid()

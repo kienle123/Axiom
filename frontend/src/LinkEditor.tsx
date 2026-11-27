@@ -3,7 +3,15 @@ import { Link2, Trash2 } from 'lucide-react';
 import Modal from './Modal';
 import { api } from './api';
 import { nodeName } from './graphPresentation';
-import { humanize, relations, type Graph, type GraphEdge, type GraphNode } from './types';
+import {
+  edgeOrigin,
+  edgeOriginLabel,
+  humanize,
+  relations,
+  type Graph,
+  type GraphEdge,
+  type GraphNode,
+} from './types';
 
 export default function LinkEditor({
   edge,
@@ -82,6 +90,11 @@ export default function LinkEditor({
       <p className="modal-description">
         Read the relationship as “From [relationship] To.” The graph places prerequisites before results.
       </p>
+      {edge && (
+        <p className="link-editor-origin">
+          <span className={`edge-origin-pill ${edgeOrigin(edge)}`}>{edgeOriginLabel(edge)}</span>
+        </p>
+      )}
       <label className="field-label">
         From
         <select

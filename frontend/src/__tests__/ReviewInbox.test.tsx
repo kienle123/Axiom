@@ -83,7 +83,19 @@ describe('ReviewInbox', () => {
       source: 'n1',
       target: 'n2',
       type: 'proved_by',
+      origin: 'extraction',
       rationale: 'Explicit proof header.',
+      candidate: true,
+      version: 1,
+    };
+    const gapsEdge: GraphEdge = {
+      id: 'e2',
+      source: 'n1',
+      target: 'n2',
+      type: 'requires',
+      origin: 'scattered_support',
+      inferred: true,
+      rationale: 'Suggested by offline scattered-support retrieval (score 0.82; channels: bm25).',
       candidate: true,
       version: 1,
     };
@@ -92,7 +104,7 @@ describe('ReviewInbox', () => {
       <CitationContext.Provider value={{ citations: [], open: () => {} }}>
         <ReviewInbox
           reviewNodes={[]}
-          reviewEdges={[edge]}
+          reviewEdges={[edge, gapsEdge]}
           allNodes={[n1, n2]}
           hasAnyCandidates={true}
           selectedId={null}
@@ -109,9 +121,11 @@ describe('ReviewInbox', () => {
     );
 
     expect(screen.getByText('No candidates match your filters.')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'accept' }));
+    expect(screen.getByText('Extract')).toBeInTheDocument();
+    expect(screen.getByText('Gaps suggestion')).toBeInTheDocument();
+    await user.click(screen.getAllByRole('button', { name: 'accept' })[0]);
     expect(onReviewEdge).toHaveBeenCalledWith(edge, 'accept');
-    await user.click(screen.getByRole('button', { name: 'reject' }));
+    await user.click(screen.getAllByRole('button', { name: 'reject' })[0]);
     expect(onReviewEdge).toHaveBeenCalledWith(edge, 'reject');
   });
 });

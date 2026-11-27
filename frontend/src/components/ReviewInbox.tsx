@@ -1,9 +1,9 @@
-import { ArrowRight, Clock3, Link2, ShieldCheck } from 'lucide-react';
+import { ArrowRight, Clock3, Link2, ShieldCheck, Sparkles } from 'lucide-react';
 import { CitedText } from '../Citations';
 import { mathExcerpt } from '../mathSegments';
 import { MathText } from '../MathText';
 import { SemanticEvidence } from '../SemanticRetrieval';
-import { humanize, type GraphEdge, type GraphNode, type SemanticReport } from '../types';
+import { edgeOrigin, humanize, type GraphEdge, type GraphNode, type SemanticReport } from '../types';
 
 type ReviewInboxProps = {
   reviewNodes: GraphNode[];
@@ -96,43 +96,62 @@ export default function ReviewInbox({
       {reviewEdges.length > 0 && (
         <h3 className="review-connections-title">Connection proposals · {reviewEdges.length}</h3>
       )}
-      {reviewEdges.slice(0, edgeReviewLimit).map((e) => (
-        <article className="edge-review" key={e.id}>
-          <strong>{humanize(e.type)}</strong>
-          <p>
-            <button
-              className="edge-endpoint"
-              aria-label="Inspect first relationship claim"
-              onClick={() => onSelectNode(e.source)}
-            >
-              <MathText text={mathExcerpt(allNodes.find((n) => n.id === e.source)?.statement ?? '', 400)} />
-            </button>{' '}
-            →{' '}
-            <button
-              className="edge-endpoint"
-              aria-label="Inspect second relationship claim"
-              onClick={() => onSelectNode(e.target)}
-            >
-              <MathText text={mathExcerpt(allNodes.find((n) => n.id === e.target)?.statement ?? '', 400)} />
-            </button>
-          </p>
-          <p>
-            <MathText text={e.rationale} />
-          </p>
-          <div>
-            {(['accept', 'reject'] as const).map((action) => (
+      {reviewEdges.slice(0, edgeReviewLimit).map((e) => {
+        const origin = edgeOrigin(e);
+        return (
+          <article className="edge-review" key={e.id}>
+            <div className="edge-review-head">
+              <strong>{humanize(e.type)}</strong>
+              {origin === 'scattered_support' ? (
+                <span className="edge-origin-pill scattered_support">
+                  <Sparkles size={11} />
+                  Gaps suggestion
+                </span>
+              ) : origin === 'extraction_inferred' ? (
+                <span className="edge-origin-pill extraction_inferred">Inferred alias</span>
+              ) : origin === 'cross_paper' ? (
+                <span className="edge-origin-pill cross_paper">Cross-paper</span>
+              ) : origin === 'user' ? (
+                <span className="edge-origin-pill user">User-added</span>
+              ) : (
+                <span className="edge-origin-pill extraction">Extract</span>
+              )}
+            </div>
+            <p>
               <button
-                className="button"
-                key={action}
-                disabled={busy}
-                onClick={() => void onReviewEdge(e, action)}
+                className="edge-endpoint"
+                aria-label="Inspect first relationship claim"
+                onClick={() => onSelectNode(e.source)}
               >
-                {humanize(action)}
+                <MathText text={mathExcerpt(allNodes.find((n) => n.id === e.source)?.statement ?? '', 400)} />
+              </button>{' '}
+              →{' '}
+              <button
+                className="edge-endpoint"
+                aria-label="Inspect second relationship claim"
+                onClick={() => onSelectNode(e.target)}
+              >
+                <MathText text={mathExcerpt(allNodes.find((n) => n.id === e.target)?.statement ?? '', 400)} />
               </button>
-            ))}
-          </div>
-        </article>
-      ))}
+            </p>
+            <p>
+              <MathText text={e.rationale} />
+            </p>
+            <div>
+              {(['accept', 'reject'] as const).map((action) => (
+                <button
+                  className="button"
+                  key={action}
+                  disabled={busy}
+                  onClick={() => void onReviewEdge(e, action)}
+                >
+                  {humanize(action)}
+                </button>
+              ))}
+            </div>
+          </article>
+        );
+      })}
       {reviewEdges.length > edgeReviewLimit && (
         <button className="button" onClick={onShowMoreEdges}>
           Show more connections ({edgeReviewLimit} of {reviewEdges.length})

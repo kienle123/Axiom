@@ -436,12 +436,15 @@ def create_app(data_dir: Path | None = None):
                 known_relationships = existing_relationships(db, document_id)
                 new_edges = 0
                 for edge in result.edges:
+                    inferred_alias = edge.rationale.startswith("Inferred named-result dependency:")
                     data = {
                         "source": ids[edge.source_key],
                         "target": ids[edge.target_key],
                         "type": edge.type.value,
                         "rationale": edge.rationale,
                         "anchors": [a.model_dump() for a in edge.anchors],
+                        "origin": "extraction_inferred" if inferred_alias else "extraction",
+                        "inferred": inferred_alias,
                     }
                     signature = relationship_signature(data)
                     if data["source"] == data["target"] or signature in known_relationships:

@@ -281,6 +281,8 @@ def propose_cross_paper_links(db, document_id: str) -> dict:
             "type": item["type"],
             "rationale": item["rationale"],
             "anchors": item["anchors"],
+            "origin": "cross_paper",
+            "inferred": True,
         }
         prop_id = uid()
         db.execute(

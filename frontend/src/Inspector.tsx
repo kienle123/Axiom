@@ -25,6 +25,8 @@ import { nodeName, nodeSummary } from './graphPresentation';
 import { connectionGroups, dependency, flowLabel } from './graphNavigation';
 import { canVisualize } from './plotExpression';
 import {
+  edgeOrigin,
+  edgeOriginLabel,
   humanize,
   kinds,
   toKnowledge,
@@ -174,6 +176,7 @@ export default function Inspector({
   const challenged = Object.values(node.evaluations).includes('challenged');
   const connection = (edge: GraphEdge) => {
     const peer = graph.nodes.find((n) => n.id === (edge.source === node.id ? edge.target : edge.source));
+    const origin = edgeOrigin(edge);
     const ready = [edge.source, edge.target].every((id) =>
       graph.nodes.some((n) => n.id === id && !n.candidate),
     );
@@ -189,11 +192,27 @@ export default function Inspector({
           </span>
           <ArrowUpRight size={14} />
         </button>
-        {edge.candidate && (
-          <span className="connection-pending">
-            <Clock3 size={11} />
-            Unreviewed link
-          </span>
+        {(edge.candidate || origin !== 'extraction') && (
+          <div className="connection-badges">
+            {edge.candidate && (
+              <span className="connection-pending">
+                <Clock3 size={11} />
+                Unreviewed link
+              </span>
+            )}
+            {origin === 'scattered_support' && (
+              <span className="connection-origin-badge scattered_support">
+                <Sparkles size={11} />
+                {edge.candidate ? 'Gaps suggestion' : 'Gaps support'}
+              </span>
+            )}
+            {origin === 'extraction_inferred' && (
+              <span className="connection-origin-badge extraction_inferred">Inferred alias</span>
+            )}
+            {origin === 'cross_paper' && (
+              <span className="connection-origin-badge cross_paper">Cross-paper</span>
+            )}
+          </div>
         )}
         <details className="connection-more">
           <summary>Link details</summary>
@@ -201,8 +220,7 @@ export default function Inspector({
             <CitedText text={edge.rationale || 'No rationale recorded.'} />
           </p>
           <span className="subtle">
-            {edge.human_authored ? 'User-added' : edge.candidate ? 'Extraction proposal' : 'Extracted link'} ·{' '}
-            {humanize(edge.type)}
+            {edgeOriginLabel(edge)} · {humanize(edge.type)}
           </span>
           <div>
             <button className="text-button" onClick={() => onEditEdge(edge)}>
