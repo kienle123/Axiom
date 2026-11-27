@@ -1,9 +1,9 @@
 import hashlib
 import importlib.util
 import json
-from pathlib import Path
 import sqlite3
 import zipfile
+from pathlib import Path
 
 import pymupdf
 import pytest
@@ -38,13 +38,17 @@ def fixture(tmp_path, monkeypatch):
     assert client.put(f"/api/projects/{project['id']}/papers/{doc['id']}").status_code == 200
     folder = tmp_path / "cloud" / "My Drive" / "Axiom Backups"
     folder.parent.mkdir(parents=True)
-    monkeypatch.setattr(backups, "drive_accounts", lambda: [{"id": ACCOUNT, "label": "test@example.org", "path": str(folder)}])
+    monkeypatch.setattr(
+        backups, "drive_accounts", lambda: [{"id": ACCOUNT, "label": "test@example.org", "path": str(folder)}]
+    )
     return app, client, root, folder, doc
 
 
 def table_rows(root):
     with readonly_database(root / "knowledge.sqlite") as db:
-        return {table: db.execute(f'SELECT * FROM "{table}" ORDER BY rowid').fetchall() for table in ALL_TABLES}
+        return {
+            table: db.execute(f'SELECT * FROM "{table}" ORDER BY rowid').fetchall() for table in ALL_TABLES
+        }
 
 
 def test_full_backup_restores_graph_pdfs_math_and_history_without_secrets(fixture, tmp_path):
@@ -57,7 +61,9 @@ def test_full_backup_restores_graph_pdfs_math_and_history_without_secrets(fixtur
     index = json.dumps({"pdf_sha256": doc["sha256"]}).encode()
     (source / (digest + ".html")).write_bytes(html)
     (source / (digest + ".json")).write_bytes(index)
-    (source / "current.json").write_text(json.dumps({"sha256": digest, "index_sha256": hashlib.sha256(index).hexdigest()}))
+    (source / "current.json").write_text(
+        json.dumps({"sha256": digest, "index_sha256": hashlib.sha256(index).hexdigest()})
+    )
     for name in (".env", "cache/analysis-cache.sqlite", "backups/old.sqlite", "logs/application.log"):
         path = root / name
         path.parent.mkdir(exist_ok=True)
@@ -71,14 +77,22 @@ def test_full_backup_restores_graph_pdfs_math_and_history_without_secrets(fixtur
     assert archive.stat().st_mode & 0o777 == 0o600
     assert "not confirmed" in result["cloud_status"]
     manifest = backups.verify_archive(archive)
-    assert set(manifest["files"]) == {"knowledge.sqlite", f"documents/{doc['id']}.pdf", *[f"math-sources/{doc['id']}/{p.name}" for p in source.iterdir()]}
+    assert set(manifest["files"]) == {
+        "knowledge.sqlite",
+        f"documents/{doc['id']}.pdf",
+        *[f"math-sources/{doc['id']}/{p.name}" for p in source.iterdir()],
+    }
     assert not any("-wal" in name or "-shm" in name for name in manifest["files"])
     restored = tmp_path / "restored"
     cli.extract_verified(archive, restored)
     assert table_rows(restored) == before == table_rows(root)
     assert inspect_workspace(restored) == manifest["counts"]
-    assert (restored / "documents" / (doc["id"] + ".pdf")).read_bytes() == (root / "documents" / (doc["id"] + ".pdf")).read_bytes()
-    assert (restored / "math-sources" / doc["id"] / "current.json").read_bytes() == (source / "current.json").read_bytes()
+    assert (restored / "documents" / (doc["id"] + ".pdf")).read_bytes() == (
+        root / "documents" / (doc["id"] + ".pdf")
+    ).read_bytes()
+    assert (restored / "math-sources" / doc["id"] / "current.json").read_bytes() == (
+        source / "current.json"
+    ).read_bytes()
     assert client.get("/api/backups").json()["last_backup"]["path"] == str(archive)
     assert backups.BackupManager(root).status()["last_backup"]["verified"]
 
@@ -87,7 +101,10 @@ def test_snapshot_includes_committed_wal_records(fixture, tmp_path):
     _, client, root, _, _ = fixture
     connection = sqlite3.connect(root / "knowledge.sqlite")
     connection.execute("PRAGMA wal_autocheckpoint=0")
-    connection.execute("INSERT INTO revisions VALUES (?,?,?,?,?,?,?,?)", (uid(), "wal-probe", "test", 1, None, "{}", "Committed WAL content", now()))
+    connection.execute(
+        "INSERT INTO revisions VALUES (?,?,?,?,?,?,?,?)",
+        (uid(), "wal-probe", "test", 1, None, "{}", "Committed WAL content", now()),
+    )
     connection.commit()
     try:
         assert (root / "knowledge.sqlite-wal").stat().st_size > 0
@@ -95,7 +112,10 @@ def test_snapshot_includes_committed_wal_records(fixture, tmp_path):
         target = tmp_path / "restored"
         cli.extract_verified(Path(result["path"]), target)
         with readonly_database(target / "knowledge.sqlite") as db:
-            assert db.execute("SELECT note FROM revisions WHERE entity_id='wal-probe'").fetchone()[0] == "Committed WAL content"
+            assert (
+                db.execute("SELECT note FROM revisions WHERE entity_id='wal-probe'").fetchone()[0]
+                == "Committed WAL content"
+            )
     finally:
         connection.close()
 
@@ -104,10 +124,15 @@ def test_database_edits_during_asset_copy_do_not_change_snapshot(fixture, tmp_pa
     app, client, root, _, _ = fixture
     before = table_rows(root)
     original = backups.backup_database
+
     def snapshot_then_edit(source, destination):
         original(source, destination)
         with app.state.store.connect() as db:
-            db.execute("INSERT INTO revisions VALUES (?,?,?,?,?,?,?,?)", (uid(), "later-edit", "test", 1, None, "{}", "After snapshot", now()))
+            db.execute(
+                "INSERT INTO revisions VALUES (?,?,?,?,?,?,?,?)",
+                (uid(), "later-edit", "test", 1, None, "{}", "After snapshot", now()),
+            )
+
     monkeypatch.setattr(backups, "backup_database", snapshot_then_edit)
     response = client.post("/api/backups", json={"account_id": ACCOUNT})
     assert response.status_code == 201, response.text
@@ -161,11 +186,13 @@ def test_symlinked_destination_or_pdf_is_rejected(fixture, tmp_path):
 def test_copy_failure_cleans_partial_archive(fixture, monkeypatch):
     _, client, _, folder, _ = fixture
     original = backups.shutil.copyfileobj
+
     def fail_on_drive(source, destination, *args, **kwargs):
         if str(getattr(destination, "name", "")).endswith(".partial"):
             destination.write(b"partial")
             raise OSError("Drive unavailable")
         return original(source, destination, *args, **kwargs)
+
     monkeypatch.setattr(backups.shutil, "copyfileobj", fail_on_drive)
     assert client.post("/api/backups", json={"account_id": ACCOUNT}).status_code == 422
     assert folder.exists() and not list(folder.iterdir())
@@ -190,9 +217,19 @@ def test_tampered_or_unsafe_archives_fail_and_restore_never_overwrites(fixture, 
         data = b"escape"
         archive.writestr("../escape", data)
         archive.writestr("knowledge.sqlite", b"")
-        archive.writestr("manifest.json", json.dumps({"format": backups.FORMAT, "version": 1, "files": {
-            "../escape": {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()},
-            "knowledge.sqlite": {"bytes": 0, "sha256": hashlib.sha256(b"").hexdigest()}}}))
+        archive.writestr(
+            "manifest.json",
+            json.dumps(
+                {
+                    "format": backups.FORMAT,
+                    "version": 1,
+                    "files": {
+                        "../escape": {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()},
+                        "knowledge.sqlite": {"bytes": 0, "sha256": hashlib.sha256(b"").hexdigest()},
+                    },
+                }
+            ),
+        )
     with pytest.raises(ValueError, match="Unsafe"):
         cli.extract_verified(unsafe, tmp_path / "rejected")
     assert not (tmp_path / "escape").exists() and not (tmp_path / "rejected").exists()
@@ -210,10 +247,12 @@ def test_changing_source_import_aborts_before_publication(fixture, monkeypatch):
 def test_drive_disconnect_after_build_does_not_create_local_fake_mount(fixture, monkeypatch):
     _, client, root, folder, _ = fixture
     original = backups.build_archive
+
     def build_and_disconnect(*args):
         result = original(*args)
         monkeypatch.setattr(backups, "drive_accounts", lambda: [])
         return result
+
     monkeypatch.setattr(backups, "build_archive", build_and_disconnect)
     response = client.post("/api/backups", json={"account_id": ACCOUNT})
     assert response.status_code == 422 and "unavailable" in response.text

@@ -7,18 +7,29 @@ from pathlib import Path
 
 DATABASE_VERSION = 3
 LEGACY_TABLES = ("documents", "passages", "runs", "proposals", "nodes", "edges", "revisions")
-PROJECT_TABLES = ("projects", "project_documents", "overview_nodes", "overview_edges", "citations", "citation_indexes")
+PROJECT_TABLES = (
+    "projects",
+    "project_documents",
+    "overview_nodes",
+    "overview_edges",
+    "citations",
+    "citation_indexes",
+)
 GRAPH_TABLES = ("graph_customizations",)
 ALL_TABLES = LEGACY_TABLES + PROJECT_TABLES + GRAPH_TABLES
+
 
 def uid():
     return str(uuid.uuid4())
 
+
 def now():
     return datetime.now(timezone.utc).isoformat()
 
+
 def dump(value):
     return json.dumps(value, ensure_ascii=False)
+
 
 DDL = """
 CREATE TABLE IF NOT EXISTS documents (
@@ -118,14 +129,17 @@ CREATE INDEX IF NOT EXISTS runs_document_created ON runs(document_id, created_at
 CREATE INDEX IF NOT EXISTS proposals_document_kind_status ON proposals(document_id, kind, status);
 CREATE INDEX IF NOT EXISTS project_documents_document ON project_documents(document_id);
 """
-REQUIRED_INDEXES = frozenset({
-    "nodes_document",
-    "edges_source",
-    "edges_target",
-    "runs_document_created",
-    "proposals_document_kind_status",
-    "project_documents_document",
-})
+REQUIRED_INDEXES = frozenset(
+    {
+        "nodes_document",
+        "edges_source",
+        "edges_target",
+        "runs_document_created",
+        "proposals_document_kind_status",
+        "project_documents_document",
+    }
+)
+
 
 class Store:
     def __init__(self, root: Path):
@@ -135,7 +149,9 @@ class Store:
         with self.connect() as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if version not in (0, 1, 2, DATABASE_VERSION):
-                raise RuntimeError(f"Workspace schema {version} is not supported by this Axiom version; no changes were made")
+                raise RuntimeError(
+                    f"Workspace schema {version} is not supported by this Axiom version; no changes were made"
+                )
             if 0 < version < DATABASE_VERSION:
                 backups = root / "backups"
                 backups.mkdir(exist_ok=True, mode=0o700)
@@ -148,7 +164,14 @@ class Store:
                     path.chmod(0o600)
             if version < DATABASE_VERSION:
                 db.execute("PRAGMA journal_mode=WAL")
-                db.executescript("BEGIN IMMEDIATE;\n" + DDL + PROJECT_DDL + GRAPH_DDL + INDEX_DDL + f"\nPRAGMA user_version={DATABASE_VERSION};\nCOMMIT;")
+                db.executescript(
+                    "BEGIN IMMEDIATE;\n"
+                    + DDL
+                    + PROJECT_DDL
+                    + GRAPH_DDL
+                    + INDEX_DDL
+                    + f"\nPRAGMA user_version={DATABASE_VERSION};\nCOMMIT;"
+                )
             else:
                 existing = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='index'")}
                 if not REQUIRED_INDEXES <= existing:
@@ -157,8 +180,12 @@ class Store:
     def recover_interrupted_runs(self):
         """Called only by the runner after taking the exclusive workspace lock."""
         with self.connect() as db:
-            cursor = db.execute("UPDATE runs SET status='failed', error=? WHERE status='running'",
-                ("Extraction was interrupted when the application stopped. No automatic retry was made; review the run and start a new extraction if needed.",))
+            cursor = db.execute(
+                "UPDATE runs SET status='failed', error=? WHERE status='running'",
+                (
+                    "Extraction was interrupted when the application stopped. No automatic retry was made; review the run and start a new extraction if needed.",
+                ),
+            )
             return cursor.rowcount
 
     @contextmanager
@@ -175,7 +202,18 @@ class Store:
         finally:
             db.close()
 
+
 def revision(db, entity, action, version, before, after, note=""):
-    db.execute("INSERT INTO revisions VALUES (?,?,?,?,?,?,?,?)",
-               (uid(), entity, action, version, dump(before) if before is not None else None,
-                dump(after), note, now()))
+    db.execute(
+        "INSERT INTO revisions VALUES (?,?,?,?,?,?,?,?)",
+        (
+            uid(),
+            entity,
+            action,
+            version,
+            dump(before) if before is not None else None,
+            dump(after),
+            note,
+            now(),
+        ),
+    )

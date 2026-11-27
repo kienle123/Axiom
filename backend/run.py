@@ -1,17 +1,22 @@
 """Foreground entry point for both manual runs and launchd. No shell or Codex dependency."""
+
 import argparse
 import os
 from contextlib import contextmanager
 from pathlib import Path
-from dotenv import load_dotenv
+
 import uvicorn
-from .locations import data_directory, environment_file, PROJECT_ROOT
+from dotenv import load_dotenv
+
+from .locations import PROJECT_ROOT, data_directory, environment_file
 from .store import Store
+
 
 @contextmanager
 def workspace_lock(root: Path):
     """A workspace has one application owner, including across different TCP ports."""
     import fcntl
+
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (root / ".server.lock").open("a+") as handle:
         try:
@@ -27,18 +32,30 @@ def workspace_lock(root: Path):
         finally:
             fcntl.flock(handle, fcntl.LOCK_UN)
 
+
 def log_configuration(directory: Path):
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     return {
-        "version": 1, "disable_existing_loggers": False,
+        "version": 1,
+        "disable_existing_loggers": False,
         "formatters": {"plain": {"format": "%(asctime)s %(levelname)s %(name)s: %(message)s"}},
         "handlers": {
-            "application": {"class": "logging.handlers.RotatingFileHandler",
-                "formatter": "plain", "filename": str(directory / "application.log"),
-                "maxBytes": 5 * 1024 * 1024, "backupCount": 5, "encoding": "utf-8"},
-            "access": {"class": "logging.handlers.RotatingFileHandler",
-                "formatter": "plain", "filename": str(directory / "access.log"),
-                "maxBytes": 5 * 1024 * 1024, "backupCount": 3, "encoding": "utf-8"},
+            "application": {
+                "class": "logging.handlers.RotatingFileHandler",
+                "formatter": "plain",
+                "filename": str(directory / "application.log"),
+                "maxBytes": 5 * 1024 * 1024,
+                "backupCount": 5,
+                "encoding": "utf-8",
+            },
+            "access": {
+                "class": "logging.handlers.RotatingFileHandler",
+                "formatter": "plain",
+                "filename": str(directory / "access.log"),
+                "maxBytes": 5 * 1024 * 1024,
+                "backupCount": 3,
+                "encoding": "utf-8",
+            },
         },
         "root": {"handlers": ["application"], "level": "INFO"},
         "loggers": {
@@ -47,6 +64,7 @@ def log_configuration(directory: Path):
             "uvicorn.access": {"handlers": ["access"], "level": "INFO", "propagate": False},
         },
     }
+
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Run the local Axiom application")
@@ -64,9 +82,15 @@ def main(argv=None):
     root = data_directory(args.data_dir)
     # Never quietly create an empty workspace while legacy research remains behind.
     legacy = PROJECT_ROOT / "data" / "knowledge.sqlite"
-    if (args.data_dir is None and not os.environ.get("AXIOM_DATA_DIR")
-            and legacy.exists() and not (root / "knowledge.sqlite").exists()):
-        parser.error("Existing research is still in ./data. Run scripts/macos_service.py install to migrate it, or explicitly set AXIOM_DATA_DIR to the legacy workspace.")
+    if (
+        args.data_dir is None
+        and not os.environ.get("AXIOM_DATA_DIR")
+        and legacy.exists()
+        and not (root / "knowledge.sqlite").exists()
+    ):
+        parser.error(
+            "Existing research is still in ./data. Run scripts/macos_service.py install to migrate it, or explicitly set AXIOM_DATA_DIR to the legacy workspace."
+        )
     os.environ["AXIOM_DATA_DIR"] = str(root)
     try:
         port = args.port if args.port is not None else int(os.getenv("AXIOM_PORT", "8000"))
@@ -81,13 +105,22 @@ def main(argv=None):
             store = Store(root)
             recovered = store.recover_interrupted_runs()
             if recovered:
-                print(f"Recorded {recovered} interrupted extraction run(s); no requests were retried.", flush=True)
+                print(
+                    f"Recorded {recovered} interrupted extraction run(s); no requests were retried.",
+                    flush=True,
+                )
             config = log_configuration(args.log_dir) if args.log_dir else None
             # The lock remains held until Uvicorn has shut down fully.
-            uvicorn.run("backend.main:create_app", factory=True, host="127.0.0.1", port=port,
-                        log_config=config or uvicorn.config.LOGGING_CONFIG)
+            uvicorn.run(
+                "backend.main:create_app",
+                factory=True,
+                host="127.0.0.1",
+                port=port,
+                log_config=config or uvicorn.config.LOGGING_CONFIG,
+            )
     except RuntimeError as exc:
         parser.exit(1, f"Axiom could not start: {exc}\n")
+
 
 if __name__ == "__main__":
     main()

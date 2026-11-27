@@ -2,15 +2,18 @@
 
 Only the temporary copy is served/written. No Drive calls or model requests.
 """
+
 import argparse
 import importlib.util
 import json
 import os
-from pathlib import Path
 import sys
 import tempfile
+from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import uvicorn
+
 from backend.backups import build_archive
 from backend.main import create_app
 from backend.run import workspace_lock
@@ -32,7 +35,9 @@ def main():
     spec.loader.exec_module(module)
     module.extract_verified(archive, root / "data")
     args.output.mkdir(parents=True, exist_ok=True)
-    (args.output / "qa-workspace.json").write_text(json.dumps({"workspace": str(root / "data"), "port": args.port}, indent=2) + "\n")
+    (args.output / "qa-workspace.json").write_text(
+        json.dumps({"workspace": str(root / "data"), "port": args.port}, indent=2) + "\n"
+    )
     with workspace_lock(root / "data"):
         uvicorn.run(create_app(root / "data"), host="127.0.0.1", port=args.port)
 

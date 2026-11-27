@@ -1,6 +1,5 @@
 import importlib.util
 import json
-import logging.config
 import os
 import plistlib
 import sqlite3
@@ -8,13 +7,15 @@ import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+
 import pytest
 from fastapi.testclient import TestClient
+
 from backend import locations
 from backend.main import create_app
 from backend.migration import file_hash, inspect_workspace, migrate_workspace
 from backend.run import log_configuration, workspace_lock
-from backend.store import ALL_TABLES, Store, dump, now, uid
+from backend.store import ALL_TABLES, Store, now, uid
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("axiom_service_cli", ROOT / "scripts" / "macos_service.py")
@@ -22,13 +23,20 @@ service = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = service
 spec.loader.exec_module(service)
 
+
 def populate(root):
     client = TestClient(create_app(root))
     doc = client.post("/api/demo").json()
     assert client.post(f"/api/documents/{doc['id']}/extract", json={}).status_code == 200
     n = next(n for n in client.get("/api/graph").json()["nodes"] if n["candidate"])
-    assert client.post(f"/api/proposals/{n['id']}/review", json={"action":"accept", "expected_version":1}).status_code == 200
+    assert (
+        client.post(
+            f"/api/proposals/{n['id']}/review", json={"action": "accept", "expected_version": 1}
+        ).status_code
+        == 200
+    )
     return doc
+
 
 def test_default_macos_location_and_explicit_override(tmp_path, monkeypatch):
     monkeypatch.setattr(locations.sys, "platform", "darwin")
@@ -38,6 +46,7 @@ def test_default_macos_location_and_explicit_override(tmp_path, monkeypatch):
     monkeypatch.setenv("AXIOM_DATA_DIR", str(tmp_path / "configured data"))
     assert locations.data_directory() == tmp_path / "configured data"
     assert locations.data_directory(tmp_path / "explicit") == tmp_path / "explicit"
+
 
 def test_environment_file_precedence_without_exposing_secrets(tmp_path, monkeypatch):
     monkeypatch.setattr(locations, "application_support", lambda: tmp_path / "installed")
@@ -53,11 +62,13 @@ def test_environment_file_precedence_without_exposing_secrets(tmp_path, monkeypa
     monkeypatch.setenv("AXIOM_ENV_FILE", str(local))
     assert locations.environment_file() == local
 
+
 def test_importing_api_does_not_initialize_real_workspace(tmp_path):
     target = tmp_path / "must-not-exist"
     env = {**os.environ, "AXIOM_DATA_DIR": str(target)}
     subprocess.run([sys.executable, "-c", "import backend.main"], env=env, cwd=ROOT, check=True)
     assert not target.exists()
+
 
 def test_workspace_copy_preserves_records_history_pdf_and_original(tmp_path):
     original, target = tmp_path / "source", tmp_path / "Application Support/data"
@@ -65,39 +76,55 @@ def test_workspace_copy_preserves_records_history_pdf_and_original(tmp_path):
     before = inspect_workspace(original)
     result = migrate_workspace(original, target)
     assert result["counts"] == before == inspect_workspace(target) == inspect_workspace(original)
-    assert file_hash(original / "documents" / f"{doc['id']}.pdf") == file_hash(target / "documents" / f"{doc['id']}.pdf")
+    assert file_hash(original / "documents" / f"{doc['id']}.pdf") == file_hash(
+        target / "documents" / f"{doc['id']}.pdf"
+    )
     assert json.loads((target / "migration.json").read_text())["source"] == str(original)
     assert (target.stat().st_mode & 0o777) == 0o700
     assert (target / "knowledge.sqlite").stat().st_mode & 0o777 == 0o600
     reopened = TestClient(create_app(target))
-    accepted = [n for n in reopened.get("/api/graph").json()["nodes"] if not n["candidate"] and n["type"] != "source"]
+    accepted = [
+        n for n in reopened.get("/api/graph").json()["nodes"] if not n["candidate"] and n["type"] != "source"
+    ]
     assert len(accepted) == 1
     assert len(reopened.get(f"/api/history/{accepted[0]['id']}").json()) == 2
+
 
 def test_copy_includes_uncheckpointed_wal(tmp_path):
     source, target = tmp_path / "source", tmp_path / "target"
     Store(source)
     db = sqlite3.connect(source / "knowledge.sqlite")
     db.execute("PRAGMA wal_autocheckpoint=0")
-    db.execute("INSERT INTO revisions VALUES (?,?,?,?,?,?,?,?)", (uid(), "wal-only", "probe", 1, None, "{}", "Committed WAL record", now()))
+    db.execute(
+        "INSERT INTO revisions VALUES (?,?,?,?,?,?,?,?)",
+        (uid(), "wal-only", "probe", 1, None, "{}", "Committed WAL record", now()),
+    )
     db.commit()
     assert (source / "knowledge.sqlite-wal").stat().st_size > 0
     try:
         migrate_workspace(source, target)
         with sqlite3.connect(target / "knowledge.sqlite") as copied:
-            assert copied.execute("SELECT note FROM revisions WHERE entity_id='wal-only'").fetchone()[0] == "Committed WAL record"
+            assert (
+                copied.execute("SELECT note FROM revisions WHERE entity_id='wal-only'").fetchone()[0]
+                == "Committed WAL record"
+            )
     finally:
         db.close()
+
 
 def test_repeat_migration_does_not_overwrite_newer_target(tmp_path):
     source, target = tmp_path / "source", tmp_path / "target"
     Store(source)
     migrate_workspace(source, target)
     with Store(target).connect() as db:
-        db.execute("INSERT INTO revisions VALUES (?,?,?,?,?,?,?,?)", (uid(), "new-target", "probe", 1, None, "{}", "Added after migration", now()))
+        db.execute(
+            "INSERT INTO revisions VALUES (?,?,?,?,?,?,?,?)",
+            (uid(), "new-target", "probe", 1, None, "{}", "Added after migration", now()),
+        )
     result = migrate_workspace(source, target)
     assert result["action"] == "already_migrated" and result["counts"]["revisions"] == 1
     assert inspect_workspace(source)["revisions"] == 0
+
 
 def test_missing_pdf_fails_without_publishing_or_changing_source(tmp_path):
     source, target = tmp_path / "source", tmp_path / "target"
@@ -107,6 +134,7 @@ def test_missing_pdf_fails_without_publishing_or_changing_source(tmp_path):
         migrate_workspace(source, target)
     assert (source / "knowledge.sqlite").exists() and not target.exists()
     assert not list(tmp_path.glob(".data-migration-*"))
+
 
 def test_refuse_unrelated_destination_and_symlinked_document(tmp_path):
     source, target = tmp_path / "source", tmp_path / "target"
@@ -121,11 +149,13 @@ def test_refuse_unrelated_destination_and_symlinked_document(tmp_path):
     with pytest.raises(RuntimeError, match="symlinked"):
         migrate_workspace(source, tmp_path / "other")
 
+
 def test_fresh_workspace_can_be_initialized_with_ownership_lock(tmp_path):
     source, target = tmp_path / "source", tmp_path / "target"
     with workspace_lock(source):
         result = migrate_workspace(source, target)
-    assert result["counts"] == {table:0 for table in ALL_TABLES}
+    assert result["counts"] == {table: 0 for table in ALL_TABLES}
+
 
 def test_workspace_lock_prevents_second_owner_and_releases(tmp_path):
     with workspace_lock(tmp_path):
@@ -135,20 +165,29 @@ def test_workspace_lock_prevents_second_owner_and_releases(tmp_path):
     with workspace_lock(tmp_path):
         pass
 
+
 def test_interrupted_run_recovery_preserves_completed_runs_and_graph(tmp_path):
     doc = populate(tmp_path)
     store = Store(tmp_path)
     before = inspect_workspace(tmp_path)
     with store.connect() as db:
-        db.execute("INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?)", (uid(), doc["id"], "model", "running", "{}", "[]", None, None, now()))
+        db.execute(
+            "INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?)",
+            (uid(), doc["id"], "model", "running", "{}", "[]", None, None, now()),
+        )
     with workspace_lock(tmp_path):
         assert store.recover_interrupted_runs() == 1
         assert store.recover_interrupted_runs() == 0
     with store.connect() as db:
         assert db.execute("SELECT count(*) FROM runs WHERE status='complete'").fetchone()[0] == 1
-        assert db.execute("SELECT error FROM runs WHERE status='failed'").fetchone()[0].startswith("Extraction was interrupted")
+        assert (
+            db.execute("SELECT error FROM runs WHERE status='failed'")
+            .fetchone()[0]
+            .startswith("Extraction was interrupted")
+        )
     after = inspect_workspace(tmp_path)
     assert all(after[t] == before[t] for t in before if t != "runs")
+
 
 def test_future_schema_is_not_silently_downgraded(tmp_path):
     tmp_path.mkdir(exist_ok=True)
@@ -159,10 +198,11 @@ def test_future_schema_is_not_silently_downgraded(tmp_path):
     with sqlite3.connect(tmp_path / "knowledge.sqlite") as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == 999
 
+
 def test_launch_agent_is_loopback_private_and_independent_of_checkout(tmp_path):
     p = service.Locations(tmp_path / "User With Spaces")
     release = p.base / "releases" / "abc123"
-    agent = plistlib.loads(plistlib.dumps(service.launch_agent(p,release,8123)))
+    agent = plistlib.loads(plistlib.dumps(service.launch_agent(p, release, 8123)))
     args = agent["ProgramArguments"]
     assert args[:3] == [str(release / ".venv/bin/python"), "-m", "backend.run"]
     assert str(p.data) in args and str(p.config) in args and "8123" in args
@@ -170,53 +210,64 @@ def test_launch_agent_is_loopback_private_and_independent_of_checkout(tmp_path):
     assert agent["Umask"] == 0o077 and agent["WorkingDirectory"] == str(release)
     assert str(ROOT) not in plistlib.dumps(agent).decode()
     assert "API_KEY" not in json.dumps(agent)
-    script=service.launcher_script(release).decode()
+    script = service.launcher_script(release).decode()
     assert '"$@"' in script
     assert str(release / ".venv/bin/python") in script
-    assert subprocess.run(["/bin/sh","-n"],input=script,text=True,capture_output=True).returncode == 0
+    assert subprocess.run(["/bin/sh", "-n"], input=script, text=True, capture_output=True).returncode == 0
+
 
 def test_rotating_application_and_access_logs_are_bounded(tmp_path):
     config = log_configuration(tmp_path)
-    assert set(config["handlers"]) == {"application","access"}
+    assert set(config["handlers"]) == {"application", "access"}
     for handler in config["handlers"].values():
         assert handler["class"] == "logging.handlers.RotatingFileHandler"
-        assert handler["maxBytes"] == 5*1024*1024 and 0 < handler["backupCount"] <= 5
+        assert handler["maxBytes"] == 5 * 1024 * 1024 and 0 < handler["backupCount"] <= 5
+
 
 def test_release_identity_and_payload_exclude_research_and_credentials(tmp_path):
     p = service.Locations(tmp_path)
     paths = list(service.payload_files(ROOT))
     assert not any(path.name == ".env" or ROOT / "data" in path.parents for path in paths)
-    assert not any(ROOT / "scripts" / folder in path.parents for path in paths for folder in ("qa", "maintenance"))
+    assert not any(
+        ROOT / "scripts" / folder in path.parents for path in paths for folder in ("qa", "maintenance")
+    )
     assert any(path.name == "run.py" for path in paths)
-    assert service.release_path(ROOT,p) == service.release_path(ROOT,p)
+    assert service.release_path(ROOT, p) == service.release_path(ROOT, p)
 
-def test_takeover_will_not_stop_unknown_port_owner(tmp_path,monkeypatch):
-    monkeypatch.setattr(service,"listener_pids",lambda port:[12345])
-    monkeypatch.setattr(service,"execute",lambda *a,**k:SimpleNamespace(stdout="/some/unrelated/process",returncode=0))
-    killed=[]
-    monkeypatch.setattr(service.os,"kill",lambda *a:killed.append(a))
-    with pytest.raises(RuntimeError,match="not a verified"):
-        service.stop_legacy(tmp_path,8000,True)
+
+def test_takeover_will_not_stop_unknown_port_owner(tmp_path, monkeypatch):
+    monkeypatch.setattr(service, "listener_pids", lambda port: [12345])
+    monkeypatch.setattr(
+        service, "execute", lambda *a, **k: SimpleNamespace(stdout="/some/unrelated/process", returncode=0)
+    )
+    killed = []
+    monkeypatch.setattr(service.os, "kill", lambda *a: killed.append(a))
+    with pytest.raises(RuntimeError, match="not a verified"):
+        service.stop_legacy(tmp_path, 8000, True)
     assert killed == []
 
-def test_failed_install_restores_old_plist_and_config(tmp_path,monkeypatch):
+
+def test_failed_install_restores_old_plist_and_config(tmp_path, monkeypatch):
     p = service.Locations(tmp_path)
     p.config.parent.mkdir(parents=True)
     p.config.write_text("AXIOM_MODEL_API_KEY=private-preserved\n")
     p.agent.parent.mkdir(parents=True)
-    old_plist=plistlib.dumps({"Label":service.SERVICE_LABEL,"old":True})
+    old_plist = plistlib.dumps({"Label": service.SERVICE_LABEL, "old": True})
     p.agent.write_bytes(old_plist)
-    monkeypatch.setattr(service,"prepare_release",lambda *a:None)
-    monkeypatch.setattr(service,"is_loaded",lambda *a:False)
-    monkeypatch.setattr(service,"stop_legacy",lambda *a:None)
-    monkeypatch.setattr(service,"migrate_workspace",lambda *a:(_ for _ in ()).throw(RuntimeError("Simulated copy failure")))
-    with pytest.raises(RuntimeError,match="Simulated copy failure"):
-        service.install(ROOT,p,explicit_data=tmp_path / "source")
+    monkeypatch.setattr(service, "prepare_release", lambda *a: None)
+    monkeypatch.setattr(service, "is_loaded", lambda *a: False)
+    monkeypatch.setattr(service, "stop_legacy", lambda *a: None)
+    monkeypatch.setattr(
+        service, "migrate_workspace", lambda *a: (_ for _ in ()).throw(RuntimeError("Simulated copy failure"))
+    )
+    with pytest.raises(RuntimeError, match="Simulated copy failure"):
+        service.install(ROOT, p, explicit_data=tmp_path / "source")
     assert p.agent.read_bytes() == old_plist
     assert p.config.read_text() == "AXIOM_MODEL_API_KEY=private-preserved\n"
 
+
 def fake_project(root):
-    for directory in ("backend","frontend/dist","examples","scripts"):
+    for directory in ("backend", "frontend/dist", "examples", "scripts"):
         (root / directory).mkdir(parents=True)
     (root / "backend/placeholder.py").write_text("# Application payload\n")
     (root / "frontend/dist/index.html").write_text("<html>Axiom</html>")
@@ -225,99 +276,125 @@ def fake_project(root):
     (root / ".env").write_text("AXIOM_MODEL_API_KEY=private-test-key\n")
     return root
 
-def test_install_is_repeatable_and_preserves_newer_research(tmp_path,monkeypatch,capsys):
-    source=fake_project(tmp_path / "source")
-    p=service.Locations(tmp_path / "user")
-    loaded={"value":False}
-    commands=[]
-    def execute(args,**kwargs):
-        args=list(map(str,args))
+
+def test_install_is_repeatable_and_preserves_newer_research(tmp_path, monkeypatch, capsys):
+    source = fake_project(tmp_path / "source")
+    p = service.Locations(tmp_path / "user")
+    loaded = {"value": False}
+    commands = []
+
+    def execute(args, **kwargs):
+        args = list(map(str, args))
         commands.append(args)
-        if "bootstrap" in args: loaded["value"]=True
-        if "bootout" in args: loaded["value"]=False
-        return SimpleNamespace(stdout="",stderr="",returncode=0)
-    monkeypatch.setattr(service,"execute",execute)
-    monkeypatch.setattr(service,"is_loaded",lambda p:loaded["value"])
-    monkeypatch.setattr(service,"prepare_release",lambda *a:None)
-    monkeypatch.setattr(service,"stop_legacy",lambda *a:None)
-    monkeypatch.setattr(service,"wait_port_free",lambda *a:None)
-    monkeypatch.setattr(service,"wait_healthy",lambda *a,**k:{"pid":123})
-    service.install(source,p)
+        if "bootstrap" in args:
+            loaded["value"] = True
+        if "bootout" in args:
+            loaded["value"] = False
+        return SimpleNamespace(stdout="", stderr="", returncode=0)
+
+    monkeypatch.setattr(service, "execute", execute)
+    monkeypatch.setattr(service, "is_loaded", lambda p: loaded["value"])
+    monkeypatch.setattr(service, "prepare_release", lambda *a: None)
+    monkeypatch.setattr(service, "stop_legacy", lambda *a: None)
+    monkeypatch.setattr(service, "wait_port_free", lambda *a: None)
+    monkeypatch.setattr(service, "wait_healthy", lambda *a, **k: {"pid": 123})
+    service.install(source, p)
     assert p.metadata.is_file() and p.agent.is_file()
     assert service.dotenv_values(p.config)["AXIOM_MODEL_API_KEY"] == "private-test-key"
     assert service.dotenv_values(p.config)["AXIOM_DATA_DIR"] == str(p.data)
     with Store(p.data).connect() as db:
-        db.execute("INSERT INTO revisions VALUES (?,?,?,?,?,?,?,?)", (uid(), "newer", "probe", 1, None, "{}", "Keep me", now()))
-    service.install(source,p)
+        db.execute(
+            "INSERT INTO revisions VALUES (?,?,?,?,?,?,?,?)",
+            (uid(), "newer", "probe", 1, None, "{}", "Keep me", now()),
+        )
+    service.install(source, p)
     assert inspect_workspace(p.data)["revisions"] == 1
     assert "private-test-key" not in p.agent.read_text()
     assert "private-test-key" not in capsys.readouterr().out
     assert any("bootstrap" in args for args in commands) and any("bootout" in args for args in commands)
 
+
 def test_runner_rejects_duplicate_workspace_before_binding(tmp_path):
     with workspace_lock(tmp_path):
-        result=subprocess.run([sys.executable,"-m","backend.run","--data-dir",str(tmp_path),"--port","8765"],cwd=ROOT,capture_output=True,text=True)
+        result = subprocess.run(
+            [sys.executable, "-m", "backend.run", "--data-dir", str(tmp_path), "--port", "8765"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
     assert result.returncode == 1 and "already open" in result.stderr
 
+
 def test_failed_activation_restores_pre_upgrade_database_and_service(tmp_path, monkeypatch):
-    source = tmp_path / 'source'
+    source = tmp_path / "source"
     fake_project(source)
-    p = service.Locations(tmp_path / 'user')
+    p = service.Locations(tmp_path / "user")
     Store(p.data)
     # Model a schema-1 installation containing a committed research revision.
-    with sqlite3.connect(p.data / 'knowledge.sqlite') as db:
+    with sqlite3.connect(p.data / "knowledge.sqlite") as db:
         for table in reversed(ALL_TABLES[7:]):
-            db.execute(f'DROP TABLE {table}')
-        db.execute('PRAGMA user_version=1')
-        db.execute('INSERT INTO revisions VALUES (?,?,?,?,?,?,?,?)',
-                   (uid(), 'retained', 'probe', 1, None, '{}', 'Keep research', now()))
+            db.execute(f"DROP TABLE {table}")
+        db.execute("PRAGMA user_version=1")
+        db.execute(
+            "INSERT INTO revisions VALUES (?,?,?,?,?,?,?,?)",
+            (uid(), "retained", "probe", 1, None, "{}", "Keep research", now()),
+        )
     p.config.parent.mkdir(parents=True)
-    p.config.write_text('AXIOM_MODEL_API_KEY=private-preserved\n')
+    p.config.write_text("AXIOM_MODEL_API_KEY=private-preserved\n")
     p.agent.parent.mkdir(parents=True)
-    old_plist = plistlib.dumps({'Label': service.SERVICE_LABEL, 'old': True})
+    old_plist = plistlib.dumps({"Label": service.SERVICE_LABEL, "old": True})
     p.agent.write_bytes(old_plist)
-    p.metadata.write_text(json.dumps({'port':8000,'release':'previous'}))
-    p.launcher.write_text('old control')
-    loaded = {'value':True}
+    p.metadata.write_text(json.dumps({"port": 8000, "release": "previous"}))
+    p.launcher.write_text("old control")
+    loaded = {"value": True}
+
     def execute(args, **kwargs):
-        if 'bootout' in args: loaded['value'] = False
-        if 'bootstrap' in args: loaded['value'] = True
-        return SimpleNamespace(stdout='',stderr='',returncode=0)
+        if "bootout" in args:
+            loaded["value"] = False
+        if "bootstrap" in args:
+            loaded["value"] = True
+        return SimpleNamespace(stdout="", stderr="", returncode=0)
+
     def fail_after_upgrade(*args):
         Store(p.data)
-        with sqlite3.connect(p.data / 'knowledge.sqlite') as db:
-            assert db.execute('PRAGMA user_version').fetchone()[0] == 3
-        raise RuntimeError('Simulated post-migration failure')
-    monkeypatch.setattr(service,'prepare_release',lambda *a:None)
-    monkeypatch.setattr(service,'is_loaded',lambda *a:loaded['value'])
-    monkeypatch.setattr(service,'execute',execute)
-    monkeypatch.setattr(service,'stop_legacy',lambda *a:None)
-    monkeypatch.setattr(service,'wait_port_free',lambda *a:None)
-    monkeypatch.setattr(service,'wait_healthy',fail_after_upgrade)
-    with pytest.raises(RuntimeError,match='post-migration failure'):
-        service.install(source,p,explicit_data=source / 'data')
-    with sqlite3.connect(p.data / 'knowledge.sqlite') as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 1
-        assert db.execute('SELECT note FROM revisions').fetchall() == [('Keep research',)]
+        with sqlite3.connect(p.data / "knowledge.sqlite") as db:
+            assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+        raise RuntimeError("Simulated post-migration failure")
+
+    monkeypatch.setattr(service, "prepare_release", lambda *a: None)
+    monkeypatch.setattr(service, "is_loaded", lambda *a: loaded["value"])
+    monkeypatch.setattr(service, "execute", execute)
+    monkeypatch.setattr(service, "stop_legacy", lambda *a: None)
+    monkeypatch.setattr(service, "wait_port_free", lambda *a: None)
+    monkeypatch.setattr(service, "wait_healthy", fail_after_upgrade)
+    with pytest.raises(RuntimeError, match="post-migration failure"):
+        service.install(source, p, explicit_data=source / "data")
+    with sqlite3.connect(p.data / "knowledge.sqlite") as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert db.execute("SELECT note FROM revisions").fetchall() == [("Keep research",)]
         assert not db.execute("SELECT name FROM sqlite_master WHERE name='projects'").fetchall()
-    assert loaded['value'] and p.agent.read_bytes() == old_plist
-    assert p.launcher.read_text() == 'old control'
-    assert json.loads(p.metadata.read_text())['release'] == 'previous'
-    assert p.config.read_text() == 'AXIOM_MODEL_API_KEY=private-preserved\n'
-    assert len(list((p.data / 'backups').glob('failed-service-start-*.sqlite'))) == 1
+    assert loaded["value"] and p.agent.read_bytes() == old_plist
+    assert p.launcher.read_text() == "old control"
+    assert json.loads(p.metadata.read_text())["release"] == "previous"
+    assert p.config.read_text() == "AXIOM_MODEL_API_KEY=private-preserved\n"
+    assert len(list((p.data / "backups").glob("failed-service-start-*.sqlite"))) == 1
+
 
 def test_installer_waits_for_workspace_shutdown_without_retrying_body(monkeypatch):
     from contextlib import contextmanager
-    attempts=[]
+
+    attempts = []
+
     @contextmanager
     def delayed_lock(root):
         attempts.append(root)
-        if len(attempts)==1:
-            raise RuntimeError('This workspace is already open in another Axiom process')
+        if len(attempts) == 1:
+            raise RuntimeError("This workspace is already open in another Axiom process")
         yield
-    monkeypatch.setattr(service,'workspace_lock',delayed_lock)
-    monkeypatch.setattr(service.time,'sleep',lambda *a:None)
-    with pytest.raises(RuntimeError,match='body failed'):
-        with service.wait_workspace_lock(Path('/unused')):
-            raise RuntimeError('body failed')
-    assert len(attempts)==2
+
+    monkeypatch.setattr(service, "workspace_lock", delayed_lock)
+    monkeypatch.setattr(service.time, "sleep", lambda *a: None)
+    with pytest.raises(RuntimeError, match="body failed"):
+        with service.wait_workspace_lock(Path("/unused")):
+            raise RuntimeError("body failed")
+    assert len(attempts) == 2

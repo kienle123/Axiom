@@ -25,8 +25,12 @@ export default function PaperOutline({
   onCollapse?: () => void;
 }) {
   const [filter, setFilter] = useState('');
-  const allNodes = sourceOrder(graph.nodes.filter((n) => n.type !== 'source'), passages);
-  const pageFor = (node: GraphNode) => passages.find((p) => node.anchors.some((a) => a.passage_id === p.id))?.page;
+  const allNodes = sourceOrder(
+    graph.nodes.filter((n) => n.type !== 'source'),
+    passages,
+  );
+  const pageFor = (node: GraphNode) =>
+    passages.find((p) => node.anchors.some((a) => a.passage_id === p.id))?.page;
   const nodes = filter.trim()
     ? allNodes.filter((n) => matchesNodeQuery(n, nodeName(n, graph), pageFor(n), filter))
     : allNodes;
@@ -50,11 +54,17 @@ export default function PaperOutline({
       </div>
 
       <div className="outline-views">
-        <button className={mode === 'overview' ? 'active' : ''} aria-pressed={mode === 'overview'} onClick={onOverview}>
-          <LayoutDashboard size={15} />Overview
+        <button
+          className={mode === 'overview' ? 'active' : ''}
+          aria-pressed={mode === 'overview'}
+          onClick={onOverview}
+        >
+          <LayoutDashboard size={15} />
+          Overview
         </button>
         <button className={mode === 'all' ? 'active' : ''} aria-pressed={mode === 'all'} onClick={onAll}>
-          <BookOpen size={15} />All nodes <span>{allNodes.length}</span>
+          <BookOpen size={15} />
+          All nodes <span>{allNodes.length}</span>
         </button>
       </div>
 

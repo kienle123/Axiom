@@ -1,39 +1,72 @@
-from collections import OrderedDict
 import hashlib
 import json
 import os
 import sqlite3
 import threading
+from collections import OrderedDict
 from pathlib import Path
+
 import httpx
 import pymupdf
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
-from .extraction import (CompatibleProvider, OfflineProvider, PROMPT_VERSION, SYSTEM_PROMPT,
-                         extraction_input, public_endpoint, validate_provenance)
-from .extraction_duplicates import existing_relationships, node_signature, relationship_signature, reviewed_matches
-from .extraction_retention import discard_superseded_extractions, saved_pending_matches, saved_proposals
-from .models import (SCHEMA_VERSION, EdgeInput, Edit, Extraction, ExtractionRequest,
-                     Knowledge, ManualNode, NodeType, Review, validate_relationship_roles)
-from .parsing import normalize, parse_pdf
-from .store import ALL_TABLES, DATABASE_VERSION, Store, dump, now, revision, uid
-from .locations import data_directory
+
 from .analysis import register_analysis
-from .analysis_cache import AnalysisCache,cache_path
-from .source_math import register_source_math,load_source
-from .source_tex import load_tex
-from .offline_pipeline import PIPELINE_VERSION
-from .semantic_model import model_directory, register_semantic_setup
-from .zotero import register_zotero
-from .projects import register_projects
-from .citations import index_document, register_citations
+from .analysis_cache import AnalysisCache, cache_path
 from .backups import register_backups
-from .graph_editing import (active, apply_node_presentation, archived, format_edge_record, load_customizations,
-                           node_record, save_presentation, add_connection, register_graph_editing)
+from .citations import index_document, register_citations
+from .extraction import (
+    PROMPT_VERSION,
+    SYSTEM_PROMPT,
+    CompatibleProvider,
+    OfflineProvider,
+    extraction_input,
+    public_endpoint,
+    validate_provenance,
+)
+from .extraction_duplicates import (
+    existing_relationships,
+    node_signature,
+    relationship_signature,
+    reviewed_matches,
+)
+from .extraction_retention import discard_superseded_extractions, saved_pending_matches, saved_proposals
+from .graph_editing import (
+    active,
+    add_connection,
+    apply_node_presentation,
+    archived,
+    format_edge_record,
+    load_customizations,
+    node_record,
+    register_graph_editing,
+    save_presentation,
+)
+from .locations import data_directory
+from .models import (
+    SCHEMA_VERSION,
+    EdgeInput,
+    Edit,
+    ExtractionRequest,
+    Knowledge,
+    ManualNode,
+    NodeType,
+    Review,
+    validate_relationship_roles,
+)
+from .offline_pipeline import PIPELINE_VERSION
+from .parsing import normalize, parse_pdf
+from .projects import register_projects
+from .semantic_model import model_directory, register_semantic_setup
+from .source_math import load_source, register_source_math
+from .source_tex import load_tex
+from .store import ALL_TABLES, DATABASE_VERSION, Store, dump, now, revision, uid
+from .zotero import register_zotero
 
 ROOT = Path(__file__).resolve().parents[1]
+
 
 def create_app(data_dir: Path | None = None):
     app = FastAPI(title="Axiom local research workspace", version="0.1.0")
@@ -52,6 +85,7 @@ def create_app(data_dir: Path | None = None):
         origin = request.headers.get("origin")
         if origin:
             from urllib.parse import urlsplit
+
             if urlsplit(origin).netloc != request.headers.get("host"):
                 return JSONResponse({"detail": "Cross-origin requests are disabled"}, status_code=403)
         response = await call_next(request)
@@ -76,18 +110,27 @@ def create_app(data_dir: Path | None = None):
         a = json.loads(require(db, "nodes", source)["payload"])
         b = json.loads(require(db, "nodes", target)["payload"])
         try:
-            validate_relationship_roles(a["type"],b["type"],relation)
+            validate_relationship_roles(a["type"], b["type"], relation)
         except ValueError as exc:
-            raise HTTPException(422,str(exc)) from exc
+            raise HTTPException(422, str(exc)) from exc
 
     def document_json(db, row):
         doc = dict(row)
         metadata = json.loads(doc["metadata"])
         doc["metadata"] = {k: v for k, v in metadata.items() if k != "raw_blocks"}
         doc["warnings"] = json.loads(doc["warnings"])
-        doc["project_ids"] = [r[0] for r in db.execute("SELECT project_id FROM project_documents WHERE document_id=?",(doc["id"],))]
-        doc["candidates"] = db.execute("SELECT count(*) FROM proposals p LEFT JOIN graph_customizations g ON g.entity_id=p.id WHERE p.document_id=? AND p.kind='node' AND p.status='pending' AND COALESCE(g.archived,0)=0", (doc["id"],)).fetchone()[0]
-        doc["reviewed"] = db.execute("SELECT count(*) FROM nodes n LEFT JOIN graph_customizations g ON g.entity_id=n.id WHERE n.document_id=? AND n.proposal_id IS NOT NULL AND COALESCE(g.archived,0)=0", (doc["id"],)).fetchone()[0]
+        doc["project_ids"] = [
+            r[0]
+            for r in db.execute("SELECT project_id FROM project_documents WHERE document_id=?", (doc["id"],))
+        ]
+        doc["candidates"] = db.execute(
+            "SELECT count(*) FROM proposals p LEFT JOIN graph_customizations g ON g.entity_id=p.id WHERE p.document_id=? AND p.kind='node' AND p.status='pending' AND COALESCE(g.archived,0)=0",
+            (doc["id"],),
+        ).fetchone()[0]
+        doc["reviewed"] = db.execute(
+            "SELECT count(*) FROM nodes n LEFT JOIN graph_customizations g ON g.entity_id=n.id WHERE n.document_id=? AND n.proposal_id IS NOT NULL AND COALESCE(g.archived,0)=0",
+            (doc["id"],),
+        ).fetchone()[0]
         return doc
 
     def ingest(content, filename, bibliography=None):
@@ -101,9 +144,11 @@ def create_app(data_dir: Path | None = None):
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         if bibliography:
-            parsed['metadata']['pdf_extracted_title']=parsed['title']
-            if bibliography.get('title'): parsed['title']=bibliography['title']
-            if bibliography.get('authors'): parsed['authors']=bibliography['authors']
+            parsed["metadata"]["pdf_extracted_title"] = parsed["title"]
+            if bibliography.get("title"):
+                parsed["title"] = bibliography["title"]
+            if bibliography.get("authors"):
+                parsed["authors"] = bibliography["authors"]
         doc_id = uid()
         with store.connect() as db:
             # Recheck after parsing, serialize same-content concurrent uploads.
@@ -113,26 +158,50 @@ def create_app(data_dir: Path | None = None):
                 return document_json(db, existing)
             path = store.root / "documents" / f"{doc_id}.pdf"
             path.write_bytes(content)
-            db.execute("INSERT INTO documents VALUES (?,?,?,?,?,?,?,?,?)", (doc_id, digest, filename,
-                       parsed["title"], parsed["authors"], parsed["pages"], dump(parsed["metadata"]),
-                       dump(parsed["warnings"]), now()))
+            db.execute(
+                "INSERT INTO documents VALUES (?,?,?,?,?,?,?,?,?)",
+                (
+                    doc_id,
+                    digest,
+                    filename,
+                    parsed["title"],
+                    parsed["authors"],
+                    parsed["pages"],
+                    dump(parsed["metadata"]),
+                    dump(parsed["warnings"]),
+                    now(),
+                ),
+            )
             for p in parsed["passages"]:
-                db.execute("INSERT INTO passages VALUES (?,?,?,?,?)",
-                           (p["id"], doc_id, p["page"], dump(p["bbox"]), p["text"]))
-            source = Knowledge(type=NodeType.source, statement=parsed["title"], notes="Local source document; source records carry no scientific validation.").model_dump(mode="json")
-            db.execute("INSERT INTO nodes VALUES (?,?,?,?,?,?)", (doc_id, doc_id, None, dump(source), 1, now()))
+                db.execute(
+                    "INSERT INTO passages VALUES (?,?,?,?,?)",
+                    (p["id"], doc_id, p["page"], dump(p["bbox"]), p["text"]),
+                )
+            source = Knowledge(
+                type=NodeType.source,
+                statement=parsed["title"],
+                notes="Local source document; source records carry no scientific validation.",
+            ).model_dump(mode="json")
+            db.execute(
+                "INSERT INTO nodes VALUES (?,?,?,?,?,?)", (doc_id, doc_id, None, dump(source), 1, now())
+            )
             revision(db, doc_id, "ingest", 1, None, source)
-            index_document(db,doc_id)
+            index_document(db, doc_id)
             return document_json(db, require(db, "documents", doc_id))
 
     @app.get("/api/health")
     def health():
-        return {"status": "ok", "schema_version": SCHEMA_VERSION,
-                "database_schema_version": DATABASE_VERSION,
-                "application": "axiom", "pid": os.getpid(), "data_dir": str(store.root),
-                "model_configured": bool(os.getenv("AXIOM_MODEL_BASE_URL") and os.getenv("AXIOM_MODEL")),
-                "model": os.getenv("AXIOM_MODEL", ""),
-                "endpoint": public_endpoint()}
+        return {
+            "status": "ok",
+            "schema_version": SCHEMA_VERSION,
+            "database_schema_version": DATABASE_VERSION,
+            "application": "axiom",
+            "pid": os.getpid(),
+            "data_dir": str(store.root),
+            "model_configured": bool(os.getenv("AXIOM_MODEL_BASE_URL") and os.getenv("AXIOM_MODEL")),
+            "model": os.getenv("AXIOM_MODEL", ""),
+            "endpoint": public_endpoint(),
+        }
 
     @app.get("/api/documents")
     def documents():
@@ -195,7 +264,12 @@ def create_app(data_dir: Path | None = None):
     def passages(document_id: str):
         with store.connect() as db:
             require(db, "documents", document_id)
-            return [{**dict(p), "bbox": json.loads(p["bbox"])} for p in db.execute("SELECT * FROM passages WHERE document_id=? ORDER BY page,rowid", (document_id,))]
+            return [
+                {**dict(p), "bbox": json.loads(p["bbox"])}
+                for p in db.execute(
+                    "SELECT * FROM passages WHERE document_id=? ORDER BY page,rowid", (document_id,)
+                )
+            ]
 
     @app.get("/api/documents/{document_id}/pages/{page}/image")
     def page_image(document_id: str, page: int, request: Request):
@@ -226,22 +300,42 @@ def create_app(data_dir: Path | None = None):
     @app.post("/api/documents/{document_id}/extract")
     def extract(document_id: str, body: ExtractionRequest):
         if body.mode == "model" and not body.allow_transmission:
-            raise HTTPException(422, "Explicit consent is required to send document passages to a model endpoint")
+            raise HTTPException(
+                422, "Explicit consent is required to send document passages to a model endpoint"
+            )
         with store.connect() as db:
             require(db, "documents", document_id)
-            all_passages = [dict(p) for p in db.execute("SELECT * FROM passages WHERE document_id=? ORDER BY page,rowid", (document_id,))]
-        supplied = extraction_input(all_passages) if body.mode=="model" else [{"id":p["id"],"page":p["page"],"text":p["text"]} for p in all_passages]
+            all_passages = [
+                dict(p)
+                for p in db.execute(
+                    "SELECT * FROM passages WHERE document_id=? ORDER BY page,rowid", (document_id,)
+                )
+            ]
+        supplied = (
+            extraction_input(all_passages)
+            if body.mode == "model"
+            else [{"id": p["id"], "page": p["page"], "text": p["text"]} for p in all_passages]
+        )
         run_id = uid()
-        config = {"schema_version": SCHEMA_VERSION, "prompt_version": PROMPT_VERSION,
-                  "system_prompt": SYSTEM_PROMPT if body.mode == "model" else None,
-                  "model": os.getenv("AXIOM_MODEL", "") if body.mode == "model" else PIPELINE_VERSION,
-                  "paper_kind_requested":body.paper_kind,"selection_strategy":"structure-aware-v1" if body.mode=="model" else "all-parsed-passages",
-                  "endpoint": public_endpoint() if body.mode == "model" else "local",
-                  "temperature": 0, "allow_transmission": body.allow_transmission,
-                  "passage_count": len(supplied), "total_passages": len(all_passages),
-                  "coverage": "partial" if len(supplied) < len(all_passages) else "all_text_blocks"}
+        config = {
+            "schema_version": SCHEMA_VERSION,
+            "prompt_version": PROMPT_VERSION,
+            "system_prompt": SYSTEM_PROMPT if body.mode == "model" else None,
+            "model": os.getenv("AXIOM_MODEL", "") if body.mode == "model" else PIPELINE_VERSION,
+            "paper_kind_requested": body.paper_kind,
+            "selection_strategy": "structure-aware-v1" if body.mode == "model" else "all-parsed-passages",
+            "endpoint": public_endpoint() if body.mode == "model" else "local",
+            "temperature": 0,
+            "allow_transmission": body.allow_transmission,
+            "passage_count": len(supplied),
+            "total_passages": len(all_passages),
+            "coverage": "partial" if len(supplied) < len(all_passages) else "all_text_blocks",
+        }
         with store.connect() as db:
-            db.execute("INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?)", (run_id, document_id, body.mode, "running", dump(config), dump(supplied), None, None, now()))
+            db.execute(
+                "INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?)",
+                (run_id, document_id, body.mode, "running", dump(config), dump(supplied), None, None, now()),
+            )
         raw = None
         provider = None
         try:
@@ -249,17 +343,23 @@ def create_app(data_dir: Path | None = None):
                 provider = CompatibleProvider(body.paper_kind)
             else:
                 tex_source = None
-                config['use_tex_references'] = body.use_tex_references
+                config["use_tex_references"] = body.use_tex_references
                 if body.use_tex_references:
                     try:
                         tex_source = load_tex(store, document_id)
                     except ValueError as exc:
-                        config['source_tex'] = {'error': str(exc)}
+                        config["source_tex"] = {"error": str(exc)}
                 provider = OfflineProvider(
-                    body.paper_kind, cache=AnalysisCache(cache_path(store.root)),
-                    math_source=load_source(store, document_id), tex_source=tex_source,
-                    semantic=(model_directory(store.root), cache_path(store.root).with_name('semantic-embeddings.sqlite'))
-                        if body.use_semantic_retrieval else None,
+                    body.paper_kind,
+                    cache=AnalysisCache(cache_path(store.root)),
+                    math_source=load_source(store, document_id),
+                    tex_source=tex_source,
+                    semantic=(
+                        model_directory(store.root),
+                        cache_path(store.root).with_name("semantic-embeddings.sqlite"),
+                    )
+                    if body.use_semantic_retrieval
+                    else None,
                 )
             result, raw = provider.extract(supplied)
             validate_provenance(result, supplied)
@@ -272,7 +372,9 @@ def create_app(data_dir: Path | None = None):
                 matching_candidates = {}
                 new_nodes = 0
                 reused_node_ids = set()
-                existing = db.execute("SELECT id,payload FROM nodes WHERE document_id=?", (document_id,)).fetchall()
+                existing = db.execute(
+                    "SELECT id,payload FROM nodes WHERE document_id=?", (document_id,)
+                ).fetchall()
                 statements = {}
                 for row in existing:
                     statement = normalize(json.loads(row["payload"])["statement"]).casefold()
@@ -294,48 +396,101 @@ def create_app(data_dir: Path | None = None):
                     statement = normalize(data["statement"]).casefold()
                     duplicates = statements.setdefault(statement, [])
                     if duplicates:
-                        data["notes"] += f"\nPossible exact-text duplicates: {', '.join(duplicates[:5])}. Compare conditions before resolving; nothing was merged."
-                    db.execute("INSERT INTO proposals VALUES (?,?,?,?,?,?,?,?)", (ids[node.key], document_id, run_id, "node", dump(data), "pending", 1, now()))
+                        data["notes"] += (
+                            f"\nPossible exact-text duplicates: {', '.join(duplicates[:5])}. Compare conditions before resolving; nothing was merged."
+                        )
+                    db.execute(
+                        "INSERT INTO proposals VALUES (?,?,?,?,?,?,?,?)",
+                        (ids[node.key], document_id, run_id, "node", dump(data), "pending", 1, now()),
+                    )
                     revision(db, ids[node.key], "propose", 1, None, data)
                     duplicates.append(ids[node.key])
                     new_nodes += 1
                 known_relationships = existing_relationships(db, document_id)
                 new_edges = 0
                 for edge in result.edges:
-                    data = {"source": ids[edge.source_key], "target": ids[edge.target_key], "type": edge.type.value, "rationale": edge.rationale,"anchors":[a.model_dump() for a in edge.anchors]}
+                    data = {
+                        "source": ids[edge.source_key],
+                        "target": ids[edge.target_key],
+                        "type": edge.type.value,
+                        "rationale": edge.rationale,
+                        "anchors": [a.model_dump() for a in edge.anchors],
+                    }
                     signature = relationship_signature(data)
                     if data["source"] == data["target"] or signature in known_relationships:
                         continue
                     proposal_id = uid()
-                    db.execute("INSERT INTO proposals VALUES (?,?,?,?,?,?,?,?)", (proposal_id, document_id, run_id, "edge", dump(data), "pending", 1, now()))
+                    db.execute(
+                        "INSERT INTO proposals VALUES (?,?,?,?,?,?,?,?)",
+                        (proposal_id, document_id, run_id, "edge", dump(data), "pending", 1, now()),
+                    )
                     revision(db, proposal_id, "propose", 1, None, data)
                     known_relationships.add(signature)
                     new_edges += 1
-                if body.mode=='offline' and provider.analysis:
-                    analysis=provider.analysis
-                    config['analysis']={'version':analysis['version'],'nlp':analysis['nlp'],'stats':analysis['stats'],'cache':provider.cache_info,
-                        'diagnostics':analysis['diagnostics'],
-                        'manifest':[{'id':u['id'],'role':u['role'],'label':u['label'],'scope':u['scope'],'section':u['section'],'goal':u['goal'],'goal_kind':u['goal_kind'],
-                            'parts':[{k:p[k] for k in ('passage_id','start','end','page')} for p in u['parts']]} for u in analysis['units']]}
-                    if analysis.get('source_math'):config['source_math']=analysis['source_math']
+                if body.mode == "offline" and provider.analysis:
+                    analysis = provider.analysis
+                    config["analysis"] = {
+                        "version": analysis["version"],
+                        "nlp": analysis["nlp"],
+                        "stats": analysis["stats"],
+                        "cache": provider.cache_info,
+                        "diagnostics": analysis["diagnostics"],
+                        "manifest": [
+                            {
+                                "id": u["id"],
+                                "role": u["role"],
+                                "label": u["label"],
+                                "scope": u["scope"],
+                                "section": u["section"],
+                                "goal": u["goal"],
+                                "goal_kind": u["goal_kind"],
+                                "parts": [
+                                    {k: p[k] for k in ("passage_id", "start", "end", "page")}
+                                    for p in u["parts"]
+                                ],
+                            }
+                            for u in analysis["units"]
+                        ],
+                    }
+                    if analysis.get("source_math"):
+                        config["source_math"] = analysis["source_math"]
                     if provider.tex_report:
-                        config['source_tex'] = provider.tex_report
+                        config["source_tex"] = provider.tex_report
                     if provider.semantic_report:
-                        config['semantic'] = provider.semantic_report
-                config["paper_kind"]=result.paper_kind
-                config["relationship_count"]=new_edges
-                config["reused_node_count"]=len(reused_node_ids)
-                db.execute("UPDATE runs SET status='complete', output=?,config=? WHERE id=?", (raw,dump(config),run_id))
+                        config["semantic"] = provider.semantic_report
+                config["paper_kind"] = result.paper_kind
+                config["relationship_count"] = new_edges
+                config["reused_node_count"] = len(reused_node_ids)
+                db.execute(
+                    "UPDATE runs SET status='complete', output=?,config=? WHERE id=?",
+                    (raw, dump(config), run_id),
+                )
                 discard_superseded_extractions(db, document_id)
-            return {"id": run_id, "count": new_nodes, "edges": new_edges, "reused_nodes": len(reused_node_ids),
-                    "limitations": result.limitations,"paper_kind":result.paper_kind, "coverage": config["coverage"], "source_tex": config.get('source_tex'),
-                    "semantic": {key: value for key, value in config['semantic'].items() if key != 'suggestions'} if 'semantic' in config else None}
+            return {
+                "id": run_id,
+                "count": new_nodes,
+                "edges": new_edges,
+                "reused_nodes": len(reused_node_ids),
+                "limitations": result.limitations,
+                "paper_kind": result.paper_kind,
+                "coverage": config["coverage"],
+                "source_tex": config.get("source_tex"),
+                "semantic": {key: value for key, value in config["semantic"].items() if key != "suggestions"}
+                if "semantic" in config
+                else None,
+            }
         except (ValueError, ValidationError, KeyError, IndexError, TypeError, httpx.HTTPError) as exc:
             # Never expose upstream response bodies or credentials to the browser.
-            message = str(exc) if isinstance(exc, ValueError) and not isinstance(exc, ValidationError) else f"Model output or request failed validation ({type(exc).__name__})"
+            message = (
+                str(exc)
+                if isinstance(exc, ValueError) and not isinstance(exc, ValidationError)
+                else f"Model output or request failed validation ({type(exc).__name__})"
+            )
             raw = getattr(provider, "last_raw", raw)
             with store.connect() as db:
-                db.execute("UPDATE runs SET status='failed', output=?, error=? WHERE id=?", (raw, message, run_id))
+                db.execute(
+                    "UPDATE runs SET status='failed', output=?, error=? WHERE id=?", (raw, message, run_id)
+                )
             raise HTTPException(422, message) from exc
 
     @app.get("/api/graph")
@@ -344,7 +499,9 @@ def create_app(data_dir: Path | None = None):
             if document_id is not None:
                 retained_runs = {
                     r["id"]
-                    for r in db.execute("SELECT id FROM runs WHERE status='superseded' AND document_id=?", (document_id,))
+                    for r in db.execute(
+                        "SELECT id FROM runs WHERE status='superseded' AND document_id=?", (document_id,)
+                    )
                 }
                 node_rows = db.execute("SELECT * FROM nodes WHERE document_id=?", (document_id,)).fetchall()
                 proposal_node_rows = db.execute(
@@ -354,10 +511,14 @@ def create_app(data_dir: Path | None = None):
             else:
                 retained_runs = {r["id"] for r in db.execute("SELECT id FROM runs WHERE status='superseded'")}
                 node_rows = db.execute("SELECT * FROM nodes").fetchall()
-                proposal_node_rows = db.execute("SELECT * FROM proposals WHERE kind='node' AND status='pending'").fetchall()
+                proposal_node_rows = db.execute(
+                    "SELECT * FROM proposals WHERE kind='node' AND status='pending'"
+                ).fetchall()
 
             customs = load_customizations(db, document_id)
-            is_archived = lambda entity_id: bool((customs.get(entity_id) or {}).get("archived"))
+
+            def is_archived(entity_id):
+                return bool((customs.get(entity_id) or {}).get("archived"))
 
             nodes = []
             for row in node_rows:
@@ -366,7 +527,13 @@ def create_app(data_dir: Path | None = None):
                 data = json.loads(row["payload"])
                 nodes.append(
                     apply_node_presentation(
-                        {**dict(row), **data, "payload": None, "candidate": False, "review_status": "accepted"},
+                        {
+                            **dict(row),
+                            **data,
+                            "payload": None,
+                            "candidate": False,
+                            "review_status": "accepted",
+                        },
                         customs.get(row["id"]),
                     )
                 )
@@ -404,7 +571,9 @@ def create_app(data_dir: Path | None = None):
                 ).fetchall()
             else:
                 edge_rows = db.execute("SELECT * FROM edges").fetchall()
-                proposal_edge_rows = db.execute("SELECT * FROM proposals WHERE kind='edge' AND status='pending'").fetchall()
+                proposal_edge_rows = db.execute(
+                    "SELECT * FROM proposals WHERE kind='edge' AND status='pending'"
+                ).fetchall()
 
             accepted_edges = [
                 row
@@ -416,7 +585,9 @@ def create_app(data_dir: Path | None = None):
             for i in range(0, len(proposal_ids), 900):
                 chunk = proposal_ids[i : i + 900]
                 placeholders = ",".join("?" for _ in chunk)
-                for pr in db.execute(f"SELECT id, payload, version FROM proposals WHERE id IN ({placeholders})", chunk):
+                for pr in db.execute(
+                    f"SELECT id, payload, version FROM proposals WHERE id IN ({placeholders})", chunk
+                ):
                     origin_proposals[pr["id"]] = dict(pr)
 
             edges = [
@@ -465,85 +636,158 @@ def create_app(data_dir: Path | None = None):
         with store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = require(db, "proposals", proposal_id)
-            active(db,proposal_id)
+            active(db, proposal_id)
             if row["status"] != "pending" or row["version"] != body.expected_version:
                 raise HTTPException(409, "This proposal has changed. Refresh before reviewing.")
             before = json.loads(row["payload"])
             if row["kind"] == "edge":
-                active(db,before["source"])
-                active(db,before["target"])
+                active(db, before["source"])
+                active(db, before["target"])
             after = before
             if body.action == "accept":
                 if row["kind"] == "node":
                     original = Knowledge.model_validate(before)
                     knowledge = body.knowledge or original
-                    if knowledge.original_statement != original.original_statement or knowledge.anchors != original.anchors:
-                        raise HTTPException(422, "Original source statements and extraction anchors are immutable; edit the canonical statement or add a note instead")
+                    if (
+                        knowledge.original_statement != original.original_statement
+                        or knowledge.anchors != original.anchors
+                    ):
+                        raise HTTPException(
+                            422,
+                            "Original source statements and extraction anchors are immutable; edit the canonical statement or add a note instead",
+                        )
                     check_anchors(db, knowledge, row["document_id"])
                     after = knowledge.model_dump(mode="json")
-                    db.execute("INSERT INTO nodes VALUES (?,?,?,?,?,?)", (proposal_id, row["document_id"], proposal_id, dump(after), row["version"]+1, now()))
-                    db.execute("INSERT INTO edges VALUES (?,?,?,?,?,?,?)", (uid(), proposal_id, row["document_id"], "reported_in", "Anchored to the imported document; this is provenance, not scientific support.", None, now()))
+                    db.execute(
+                        "INSERT INTO nodes VALUES (?,?,?,?,?,?)",
+                        (
+                            proposal_id,
+                            row["document_id"],
+                            proposal_id,
+                            dump(after),
+                            row["version"] + 1,
+                            now(),
+                        ),
+                    )
+                    db.execute(
+                        "INSERT INTO edges VALUES (?,?,?,?,?,?,?)",
+                        (
+                            uid(),
+                            proposal_id,
+                            row["document_id"],
+                            "reported_in",
+                            "Anchored to the imported document; this is provenance, not scientific support.",
+                            None,
+                            now(),
+                        ),
+                    )
                 else:
                     if body.knowledge:
                         raise HTTPException(422, "Edge review cannot include node content")
                     for endpoint in (before["source"], before["target"]):
                         if not db.execute("SELECT id FROM nodes WHERE id=?", (endpoint,)).fetchone():
-                            raise HTTPException(422, "Accept both endpoint nodes before accepting this relationship")
+                            raise HTTPException(
+                                422, "Accept both endpoint nodes before accepting this relationship"
+                            )
                     check_edge(db, before["source"], before["target"], before["type"])
                     try:
-                        db.execute("INSERT INTO edges VALUES (?,?,?,?,?,?,?)", (proposal_id, before["source"], before["target"], before["type"], before["rationale"], proposal_id, now()))
+                        db.execute(
+                            "INSERT INTO edges VALUES (?,?,?,?,?,?,?)",
+                            (
+                                proposal_id,
+                                before["source"],
+                                before["target"],
+                                before["type"],
+                                before["rationale"],
+                                proposal_id,
+                                now(),
+                            ),
+                        )
                     except sqlite3.IntegrityError as exc:
                         raise HTTPException(409, "This relationship already exists") from exc
-            db.execute("UPDATE proposals SET status=?,version=version+1 WHERE id=?", ("accepted" if body.action == "accept" else "rejected", proposal_id))
-            revision(db, proposal_id, body.action, row["version"]+1, before, after, body.note)
+            db.execute(
+                "UPDATE proposals SET status=?,version=version+1 WHERE id=?",
+                ("accepted" if body.action == "accept" else "rejected", proposal_id),
+            )
+            revision(db, proposal_id, body.action, row["version"] + 1, before, after, body.note)
         return {"id": proposal_id, "action": body.action}
 
     @app.patch("/api/nodes/{node_id}")
     def edit_node(node_id: str, body: Edit):
         with store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT * FROM nodes WHERE id=?",(node_id,)).fetchone()
-            pending=False
+            row = db.execute("SELECT * FROM nodes WHERE id=?", (node_id,)).fetchone()
+            pending = False
             if row is None:
-                row=db.execute("SELECT * FROM proposals WHERE id=? AND kind='node' AND status='pending'",(node_id,)).fetchone()
-                pending=True
-            if row is None: raise HTTPException(404,"This claim is no longer available; refresh the graph")
-            active(db,node_id)
+                row = db.execute(
+                    "SELECT * FROM proposals WHERE id=? AND kind='node' AND status='pending'", (node_id,)
+                ).fetchone()
+                pending = True
+            if row is None:
+                raise HTTPException(404, "This claim is no longer available; refresh the graph")
+            active(db, node_id)
             if row["version"] != body.expected_version:
                 raise HTTPException(409, "This node has changed. Refresh before saving.")
             before = json.loads(row["payload"])
             if before["type"] == "source":
                 raise HTTPException(422, "Source records are immutable")
             after = body.knowledge.model_dump(mode="json")
-            if after["type"] == "source": raise HTTPException(422,"Import a PDF to create a source record")
-            if before["original_statement"] != after["original_statement"] or before["anchors"] != after["anchors"]:
+            if after["type"] == "source":
+                raise HTTPException(422, "Import a PDF to create a source record")
+            if (
+                before["original_statement"] != after["original_statement"]
+                or before["anchors"] != after["anchors"]
+            ):
                 raise HTTPException(422, "Source statement and extraction anchors are immutable")
             check_anchors(db, body.knowledge, row["document_id"])
-            if before["type"]!=after["type"]:
-                connected = [dict(e) for e in db.execute("SELECT * FROM edges WHERE source=? OR target=?",(node_id,node_id))]
-                for row_edge in db.execute("SELECT id,payload FROM proposals WHERE kind='edge' AND status='pending'"):
-                    data_edge=json.loads(row_edge['payload'])
-                    if node_id in (data_edge['source'],data_edge['target']):connected.append({'id':row_edge['id'],**data_edge})
+            if before["type"] != after["type"]:
+                connected = [
+                    dict(e)
+                    for e in db.execute("SELECT * FROM edges WHERE source=? OR target=?", (node_id, node_id))
+                ]
+                for row_edge in db.execute(
+                    "SELECT id,payload FROM proposals WHERE kind='edge' AND status='pending'"
+                ):
+                    data_edge = json.loads(row_edge["payload"])
+                    if node_id in (data_edge["source"], data_edge["target"]):
+                        connected.append({"id": row_edge["id"], **data_edge})
                 for edge in connected:
-                    if archived(db,edge['id']) or archived(db,edge['source']) or archived(db,edge['target']):continue
-                    other_id=edge["target"] if edge["source"]==node_id else edge["source"]
-                    other=node_record(db,other_id)["type"]
-                    a,b=(after["type"],other) if edge["source"]==node_id else (other,after["type"])
-                    try: validate_relationship_roles(a,b,edge["type"])
-                    except ValueError as exc: raise HTTPException(422,f"This type conflicts with an existing {edge['type']} connection: {exc}") from exc
+                    if (
+                        archived(db, edge["id"])
+                        or archived(db, edge["source"])
+                        or archived(db, edge["target"])
+                    ):
+                        continue
+                    other_id = edge["target"] if edge["source"] == node_id else edge["source"]
+                    other = node_record(db, other_id)["type"]
+                    a, b = (after["type"], other) if edge["source"] == node_id else (other, after["type"])
+                    try:
+                        validate_relationship_roles(a, b, edge["type"])
+                    except ValueError as exc:
+                        raise HTTPException(
+                            422, f"This type conflicts with an existing {edge['type']} connection: {exc}"
+                        ) from exc
             version = row["version"] + 1
-            table="proposals" if pending else "nodes"
+            table = "proposals" if pending else "nodes"
             db.execute(f"UPDATE {table} SET payload=?,version=? WHERE id=?", (dump(after), version, node_id))
-            revision(db, node_id, "edit_proposal" if pending else "edit", version, before, after, body.note.strip() or "Saved canonical knowledge edits")
+            revision(
+                db,
+                node_id,
+                "edit_proposal" if pending else "edit",
+                version,
+                before,
+                after,
+                body.note.strip() or "Saved canonical knowledge edits",
+            )
             if body.presentation:
-                save_presentation(db,{**dict(row),**after},body.presentation)
-        return {"id": node_id, "version": version,"candidate":pending}
+                save_presentation(db, {**dict(row), **after}, body.presentation)
+        return {"id": node_id, "version": version, "candidate": pending}
 
     @app.post("/api/edges", status_code=201)
     def add_edge(body: EdgeInput):
         with store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            return add_connection(db,body)
+            return add_connection(db, body)
 
     @app.post("/api/nodes", status_code=201)
     def add_node(body: ManualNode):
@@ -555,46 +799,74 @@ def create_app(data_dir: Path | None = None):
             check_anchors(db, body.knowledge, body.document_id)
             entity = uid()
             payload = body.knowledge.model_dump(mode="json")
-            db.execute("INSERT INTO nodes VALUES (?,?,?,?,?,?)", (entity, body.document_id, None, dump(payload), 1, now()))
+            db.execute(
+                "INSERT INTO nodes VALUES (?,?,?,?,?,?)",
+                (entity, body.document_id, None, dump(payload), 1, now()),
+            )
             revision(db, entity, "create", 1, None, payload, "Human-created knowledge")
             if body.presentation:
-                save_presentation(db,{"id":entity,"document_id":body.document_id,**payload},body.presentation)
+                save_presentation(
+                    db, {"id": entity, "document_id": body.document_id, **payload}, body.presentation
+                )
         return {"id": entity}
 
     @app.get("/api/history/{entity_id}")
     def history(entity_id: str):
         with store.connect() as db:
-            return [{**dict(r), "before": json.loads(r["before"]) if r["before"] else None, "after": json.loads(r["after"])} for r in db.execute("SELECT * FROM revisions WHERE entity_id=? ORDER BY created_at,rowid", (entity_id,))]
+            return [
+                {
+                    **dict(r),
+                    "before": json.loads(r["before"]) if r["before"] else None,
+                    "after": json.loads(r["after"]),
+                }
+                for r in db.execute(
+                    "SELECT * FROM revisions WHERE entity_id=? ORDER BY created_at,rowid", (entity_id,)
+                )
+            ]
 
     @app.get("/api/documents/{document_id}/runs")
     def runs(document_id: str):
         with store.connect() as db:
-            return [{**dict(r), "config": json.loads(r["config"]), "input": json.loads(r["input"])}
-                    for r in db.execute("""SELECT * FROM runs WHERE document_id=? AND status!='superseded'
-                                           ORDER BY created_at DESC,rowid DESC""", (document_id,))]
+            return [
+                {**dict(r), "config": json.loads(r["config"]), "input": json.loads(r["input"])}
+                for r in db.execute(
+                    """SELECT * FROM runs WHERE document_id=? AND status!='superseded'
+                                           ORDER BY created_at DESC,rowid DESC""",
+                    (document_id,),
+                )
+            ]
 
     @app.get("/api/export")
     def export():
         with store.connect() as db:
-            result = {"format": "axiom-knowledge-graph", "schema_version": "3.0", "exported_at": now(),
-                      "tables": {table: [dict(r) for r in db.execute(f"SELECT * FROM {table}")] for table in ALL_TABLES},
-                      "documents_included": False,
-                      "source_math_files_included":False,
-                      "note": "JSON includes text, source anchors, proposals, extraction artifacts and history. Back up the full data directory for PDF bytes and imported source-math snapshots."}
-            return JSONResponse(result, headers={"Content-Disposition": 'attachment; filename="axiom-graph.json"'})
+            result = {
+                "format": "axiom-knowledge-graph",
+                "schema_version": "3.0",
+                "exported_at": now(),
+                "tables": {
+                    table: [dict(r) for r in db.execute(f"SELECT * FROM {table}")] for table in ALL_TABLES
+                },
+                "documents_included": False,
+                "source_math_files_included": False,
+                "note": "JSON includes text, source anchors, proposals, extraction artifacts and history. Back up the full data directory for PDF bytes and imported source-math snapshots.",
+            }
+            return JSONResponse(
+                result, headers={"Content-Disposition": 'attachment; filename="axiom-graph.json"'}
+            )
 
-    add_to_project=register_projects(app,store)
-    register_zotero(app,store,ingest,add_to_project)
-    register_citations(app,store)
-    register_analysis(app,store)
-    register_semantic_setup(app,store)
-    register_source_math(app,store)
-    register_backups(app,store)
-    register_graph_editing(app,store)
+    add_to_project = register_projects(app, store)
+    register_zotero(app, store, ingest, add_to_project)
+    register_citations(app, store)
+    register_analysis(app, store)
+    register_semantic_setup(app, store)
+    register_source_math(app, store)
+    register_backups(app, store)
+    register_graph_editing(app, store)
     dist = ROOT / "frontend" / "dist"
     if dist.exists():
         app.mount("/", StaticFiles(directory=dist, html=True), name="frontend")
     return app
+
 
 # Uvicorn uses backend.main:create_app --factory. Importing this module does not
 # create databases or touch a user's real workspace (important for tests/tools).

@@ -1,6 +1,7 @@
 """Regression tests for Phase 1 query batching, SQLite indexes, and PDF page caching."""
-from contextlib import contextmanager
+
 import sqlite3
+from contextlib import contextmanager
 
 import pymupdf
 from fastapi.testclient import TestClient
@@ -114,18 +115,35 @@ def test_graph_documents_and_citations_avoid_n_plus_one_queries(tmp_path):
     assert len(full_a["edges"]) >= 6
 
     for node in candidates[:2]:
-        assert client.post(f"/api/proposals/{node['id']}/review", json={"action": "accept", "expected_version": node["version"]}).status_code == 200
+        assert (
+            client.post(
+                f"/api/proposals/{node['id']}/review",
+                json={"action": "accept", "expected_version": node["version"]},
+            ).status_code
+            == 200
+        )
 
-    assert client.patch(
-        f"/api/graph/nodes/{candidates[2]['id']}/presentation",
-        json={"name": "Custom Lemma", "summary": "Short summary", "collapsed": True, "expected_graph_version": 0},
-    ).status_code == 200
+    assert (
+        client.patch(
+            f"/api/graph/nodes/{candidates[2]['id']}/presentation",
+            json={
+                "name": "Custom Lemma",
+                "summary": "Short summary",
+                "collapsed": True,
+                "expected_graph_version": 0,
+            },
+        ).status_code
+        == 200
+    )
 
-    assert client.request(
-        "DELETE",
-        f"/api/graph/nodes/{candidates[-1]['id']}",
-        json={"expected_version": candidates[-1]["version"], "expected_graph_version": 0},
-    ).status_code == 200
+    assert (
+        client.request(
+            "DELETE",
+            f"/api/graph/nodes/{candidates[-1]['id']}",
+            json={"expected_version": candidates[-1]["version"], "expected_graph_version": 0},
+        ).status_code
+        == 200
+    )
 
     with count_queries(app.state.store) as stmts:
         res_scoped = client.get("/api/graph", params={"document_id": doc_a["id"]})
@@ -134,7 +152,9 @@ def test_graph_documents_and_citations_avoid_n_plus_one_queries(tmp_path):
     scoped = res_scoped.json()
     assert all(n["document_id"] == doc_a["id"] for n in scoped["nodes"])
     assert candidates[-1]["id"] not in {n["id"] for n in scoped["nodes"]}
-    assert not any(e["source"] == candidates[-1]["id"] or e["target"] == candidates[-1]["id"] for e in scoped["edges"])
+    assert not any(
+        e["source"] == candidates[-1]["id"] or e["target"] == candidates[-1]["id"] for e in scoped["edges"]
+    )
     customized = next(n for n in scoped["nodes"] if n["id"] == candidates[2]["id"])
     assert customized["name"] == "Custom Lemma"
     assert customized["collapsed"] is True
@@ -169,7 +189,13 @@ def test_page_image_sets_immutable_etag_and_uses_lru_cache(tmp_path, monkeypatch
 
     doc = client.post(
         "/api/documents",
-        files={"file": ("cached.pdf", make_pdf("Cached Paper", ["Lemma 1. A short test bound."]), "application/pdf")},
+        files={
+            "file": (
+                "cached.pdf",
+                make_pdf("Cached Paper", ["Lemma 1. A short test bound."]),
+                "application/pdf",
+            )
+        },
     ).json()
 
     open_calls = 0

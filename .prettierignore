@@ -1,0 +1,9 @@
+frontend/dist
+node_modules
+.venv
+data
+output
+tmp
+docs
+package-lock.json
+frontend/src/api.generated.ts

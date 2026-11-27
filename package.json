@@ -6,6 +6,10 @@
   "scripts": {
     "dev": "vite --config frontend/vite.config.ts --host 127.0.0.1",
     "build": "tsc -p frontend/tsconfig.json && vite build --config frontend/vite.config.ts",
+    "lint:python": ".venv/bin/ruff check backend tests scripts && .venv/bin/ruff format --check backend tests scripts",
+    "lint:frontend": "eslint 'frontend/src/**/*.{ts,tsx}' && prettier --check 'frontend/src/**/*.{ts,tsx,css}'",
+    "lint": "npm run lint:python && npm run lint:frontend",
+    "format": ".venv/bin/ruff format backend tests scripts && prettier --write 'frontend/src/**/*.{ts,tsx,css}'",
     "test": ".venv/bin/python -m pytest -q tests && node --test tests/*.test.mjs",
     "test:frontend": "node --test tests/*.test.mjs",
     "test:math": "node --test tests/math-rendering.test.mjs"
@@ -20,10 +24,24 @@
     "react-dom": "^19.2.0"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.13",
     "@types/katex": "^0.16.8",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.2.0",
+    "eslint": "^10.15.0",
+    "eslint-config-prettier": "^10.1.8",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.14.0",
+    "jsdom": "^29.1.1",
+    "openapi-typescript": "^7.13.0",
+    "prettier": "^3.10.1",
     "typescript": "^5.9.0",
-    "vite": "^7.3.0"
+    "typescript-eslint": "^8.74.0",
+    "vite": "^7.3.0",
+    "vitest": "^5.1.2"
   }
 }

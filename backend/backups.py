@@ -3,12 +3,10 @@
 The working SQLite database never lives in the sync folder. Cloud upload status
 belongs to Drive for desktop; a successful local write is not an upload receipt.
 """
-from contextlib import closing
-from datetime import datetime, timezone
+
 import hashlib
 import json
 import os
-from pathlib import Path, PurePosixPath
 import re
 import shutil
 import sqlite3
@@ -16,6 +14,9 @@ import tempfile
 import threading
 import uuid
 import zipfile
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path, PurePosixPath
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
@@ -28,10 +29,15 @@ FORMAT = "axiom-workspace-backup"
 
 def drive_accounts():
     cloud = Path.home() / "Library/CloudStorage"
-    return [{"id": path.name, "label": path.name.removeprefix("GoogleDrive-"),
-             "path": str(path / "My Drive" / "Axiom Backups")}
-            for path in sorted(cloud.glob("GoogleDrive-*"))
-            if not path.is_symlink() and (path / "My Drive").is_dir()]
+    return [
+        {
+            "id": path.name,
+            "label": path.name.removeprefix("GoogleDrive-"),
+            "path": str(path / "My Drive" / "Axiom Backups"),
+        }
+        for path in sorted(cloud.glob("GoogleDrive-*"))
+        if not path.is_symlink() and (path / "My Drive").is_dir()
+    ]
 
 
 def drive_destination(account_id, workspace):
@@ -162,12 +168,27 @@ def build_archive(workspace, destination):
             raise ValueError("Source mathematics changed during backup. Retry when imports finish.")
         check_source_pointers(stage, documents)
         counts = inspect_workspace(stage)
-        files = {p.relative_to(stage).as_posix(): {"sha256": file_hash(p), "bytes": p.stat().st_size}
-                 for p in sorted(stage.rglob("*")) if p.is_file()}
-        manifest = {"format": FORMAT, "version": 1, "created_at": now(),
-                    "database_schema": database_schema, "counts": counts, "files": files,
-                    "excluded": ["credentials", "application runtime", "logs", "analysis cache", "older database backups"],
-                    "note": "A full research snapshot. Local archive verification does not confirm Google Drive upload."}
+        files = {
+            p.relative_to(stage).as_posix(): {"sha256": file_hash(p), "bytes": p.stat().st_size}
+            for p in sorted(stage.rglob("*"))
+            if p.is_file()
+        }
+        manifest = {
+            "format": FORMAT,
+            "version": 1,
+            "created_at": now(),
+            "database_schema": database_schema,
+            "counts": counts,
+            "files": files,
+            "excluded": [
+                "credentials",
+                "application runtime",
+                "logs",
+                "analysis cache",
+                "older database backups",
+            ],
+            "note": "A full research snapshot. Local archive verification does not confirm Google Drive upload.",
+        }
         with zipfile.ZipFile(destination, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=3) as archive:
             for name in files:
                 archive.write(stage / name, name)
@@ -187,8 +208,12 @@ class BackupManager:
             last = json.loads((self.root / "backup-status.json").read_text())
         except (OSError, ValueError):
             pass
-        return {"accounts": drive_accounts(), "running": self.lock.locked(), "last_backup": last,
-                "cloud_status": "Check Google Drive for desktop to confirm upload."}
+        return {
+            "accounts": drive_accounts(),
+            "running": self.lock.locked(),
+            "last_backup": last,
+            "cloud_status": "Check Google Drive for desktop to confirm upload.",
+        }
 
     def create(self, account_id):
         if not self.lock.acquire(blocking=False):
@@ -217,13 +242,20 @@ class BackupManager:
                     partial.rename(final)
                 finally:
                     partial.unlink(missing_ok=True)
-                result = {"created_at": manifest["created_at"], "account_id": account_id,
-                          "path": str(final), "bytes": final.stat().st_size,
-                          "sha256": file_hash(archive), "counts": manifest["counts"],
-                          "verified": True, "cloud_status": "Upload managed by Google Drive for desktop; not confirmed by Axiom."}
+                result = {
+                    "created_at": manifest["created_at"],
+                    "account_id": account_id,
+                    "path": str(final),
+                    "bytes": final.stat().st_size,
+                    "sha256": file_hash(archive),
+                    "counts": manifest["counts"],
+                    "verified": True,
+                    "cloud_status": "Upload managed by Google Drive for desktop; not confirmed by Axiom.",
+                }
                 # The completed archive is authoritative if local status persistence fails.
                 try:
                     from .source_math import atomic
+
                     atomic(self.root / "backup-status.json", json.dumps(result).encode())
                 except OSError:
                     result["warning"] = "Backup saved, but Axiom could not save its last-backup status."

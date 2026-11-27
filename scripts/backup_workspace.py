@@ -3,17 +3,20 @@
 This never replaces the active workspace. Stop Axiom before selecting a restored
 copy; see docs/BACKUPS.md. Source code is not needed to inspect a ZIP manually.
 """
+
 import argparse
 import json
-from pathlib import Path
 import shutil
 import sqlite3
 import sys
 import tempfile
+from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import zipfile
+
 from backend.backups import check_source_pointers, verify_archive
 from backend.migration import inspect_workspace, readonly_database
-import zipfile
 
 
 def extract_verified(archive, target):
@@ -43,14 +46,31 @@ def extract_verified(archive, target):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
-    parser.add_argument("--extract-to", type=Path, help="Verify and extract to a NEW folder; never overwrites an existing workspace.")
+    parser.add_argument(
+        "--extract-to",
+        type=Path,
+        help="Verify and extract to a NEW folder; never overwrites an existing workspace.",
+    )
     args = parser.parse_args()
     try:
-        manifest = extract_verified(args.archive, args.extract_to) if args.extract_to else verify_archive(args.archive)
+        manifest = (
+            extract_verified(args.archive, args.extract_to)
+            if args.extract_to
+            else verify_archive(args.archive)
+        )
     except (ValueError, OSError, KeyError, RuntimeError, sqlite3.Error, zipfile.BadZipFile) as exc:
         parser.exit(1, f"Verification failed: {exc}\n")
-    print(json.dumps({"verified": True, "created_at": manifest["created_at"], "counts": manifest["counts"],
-                      "extracted_to": str(args.extract_to) if args.extract_to else None}, indent=2))
+    print(
+        json.dumps(
+            {
+                "verified": True,
+                "created_at": manifest["created_at"],
+                "counts": manifest["counts"],
+                "extracted_to": str(args.extract_to) if args.extract_to else None,
+            },
+            indent=2,
+        )
+    )
 
 
 if __name__ == "__main__":

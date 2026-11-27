@@ -30,7 +30,8 @@ export default function SourceReader({
     if (region && content.current) {
       const box = content.current.getBoundingClientRect();
       const target = region.getBoundingClientRect();
-      content.current.scrollTop += target.top - box.top - content.current.clientHeight / 2 + target.height / 2;
+      content.current.scrollTop +=
+        target.top - box.top - content.current.clientHeight / 2 + target.height / 2;
     }
   };
   useEffect(() => setImageError(false), [page, paper.id]);
@@ -52,7 +53,9 @@ export default function SourceReader({
             <ChevronLeft size={16} />
           </button>
           <span>
-            {compact ? `p. ${page} / ${paper.pages}` : (
+            {compact ? (
+              `p. ${page} / ${paper.pages}`
+            ) : (
               <>
                 Page {page} <span className="subtle">of {paper.pages}</span>
               </>
@@ -69,7 +72,13 @@ export default function SourceReader({
         </div>
         <div className="reader-toolbar-actions">
           {compact && onExpandFull && (
-            <button type="button" className="icon-button" title="Open full source reader" aria-label="Expand full source reader" onClick={onExpandFull}>
+            <button
+              type="button"
+              className="icon-button"
+              title="Open full source reader"
+              aria-label="Expand full source reader"
+              onClick={onExpandFull}
+            >
               <Maximize2 size={14} />
             </button>
           )}
@@ -82,7 +91,13 @@ export default function SourceReader({
             {compact ? 'PDF' : 'Original PDF'} <ExternalLink size={13} />
           </a>
           {compact && onClose && (
-            <button type="button" className="icon-button" title="Close split PDF" aria-label="Close split PDF" onClick={onClose}>
+            <button
+              type="button"
+              className="icon-button"
+              title="Close split PDF"
+              aria-label="Close split PDF"
+              onClick={onClose}
+            >
               <X size={15} />
             </button>
           )}

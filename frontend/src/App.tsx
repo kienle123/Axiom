@@ -108,7 +108,11 @@ const emptyKnowledge: Knowledge = {
   latex: null,
   interpretation: 'human_interpretation',
   anchors: [],
-  evaluations: { extraction_fidelity: 'unknown', evidence_quality: 'unknown', scientific_validity: 'unknown' },
+  evaluations: {
+    extraction_fidelity: 'unknown',
+    evidence_quality: 'unknown',
+    scientific_validity: 'unknown',
+  },
   notes: '',
 };
 
@@ -176,7 +180,9 @@ export default function App() {
     | 'delete-node'
     | null
   >(null);
-  const [paperKind, setPaperKind] = useState<'auto' | 'proof' | 'derivation' | 'experimental' | 'mixed'>('auto');
+  const [paperKind, setPaperKind] = useState<'auto' | 'proof' | 'derivation' | 'experimental' | 'mixed'>(
+    'auto',
+  );
   const [showProvenance, setShowProvenance] = useState(false);
   const [mode, setMode] = useState<'offline' | 'model'>('offline');
   const [reviewLimit, setReviewLimit] = useState(40);
@@ -207,7 +213,9 @@ export default function App() {
   const paperIdRef = useRef(paperId);
   paperIdRef.current = paperId;
 
-  const inPaperWorkspace = Boolean(paper && (view === 'graph' || view === 'reader' || view === 'review' || view === 'analysis'));
+  const inPaperWorkspace = Boolean(
+    paper && (view === 'graph' || view === 'reader' || view === 'review' || view === 'analysis'),
+  );
 
   const toggleSidebar = useCallback(() => {
     setSidebarCollapsed((prev) => {
@@ -295,7 +303,10 @@ export default function App() {
       .catch((e) => {
         if (epoch === dataEpoch.current) setError(e.message);
       });
-    Promise.all([api<Passage[]>(`/documents/${paperId}/passages`), api<Citation[]>(`/documents/${paperId}/citations`)])
+    Promise.all([
+      api<Passage[]>(`/documents/${paperId}/passages`),
+      api<Citation[]>(`/documents/${paperId}/citations`),
+    ])
       .then(([p, c]) => {
         if (epoch === dataEpoch.current) {
           setPassages(p);
@@ -348,7 +359,8 @@ export default function App() {
     const nodes = graph.nodes.filter(
       (n) =>
         (!paperId || n.document_id === paperId) &&
-        (!projectId || (n.document_id && papers.some((p) => p.id === n.document_id && p.project_ids.includes(projectId)))),
+        (!projectId ||
+          (n.document_id && papers.some((p) => p.id === n.document_id && p.project_ids.includes(projectId)))),
     );
     return graphForRun({ nodes, edges: graph.edges }, activeRunId);
   }, [graph, paperId, projectId, papers, activeRunId]);
@@ -387,7 +399,10 @@ export default function App() {
           : traceRoot && graphMode === 'consequences'
             ? traceIds(paperGraph, traceRoot, 'consequences')
             : traceRoot && graphMode === 'neighborhood'
-              ? new Set([...traceIds(paperGraph, traceRoot, 'prerequisites'), ...traceIds(paperGraph, traceRoot, 'consequences')])
+              ? new Set([
+                  ...traceIds(paperGraph, traceRoot, 'prerequisites'),
+                  ...traceIds(paperGraph, traceRoot, 'consequences'),
+                ])
               : null;
     if (scope) ns = ns.filter((n) => scope.has(n.id) || (showProvenance && n.type === 'source'));
     const limit = scope ? ns.length : showAll ? ns.length : 100;
@@ -488,7 +503,9 @@ export default function App() {
     setSourceAnchor(id);
     const p = passages.find((item) => item.id === id);
     if (p) setReaderPage(p.page);
-    const matches = paperNodes.filter((n) => n.type !== 'source' && n.anchors.some((a) => a.passage_id === id));
+    const matches = paperNodes.filter(
+      (n) => n.type !== 'source' && n.anchors.some((a) => a.passage_id === id),
+    );
     const matched = matches.find((n) => n.id === selectedId) ?? matches[0] ?? null;
     setSelectedId(matched?.id ?? null);
     if (matched) {
@@ -506,7 +523,9 @@ export default function App() {
     rememberNavigation();
     setSourceAnchor(passage.id);
     setReaderPage(passage.page);
-    const matches = paperNodes.filter((n) => n.type !== 'source' && n.anchors.some((a) => a.passage_id === passage.id));
+    const matches = paperNodes.filter(
+      (n) => n.type !== 'source' && n.anchors.some((a) => a.passage_id === passage.id),
+    );
     const matched = matches.find((n) => n.id === selectedId) ?? matches[0] ?? null;
     if (matched) {
       setSelectedId(matched.id);
@@ -593,11 +612,18 @@ export default function App() {
     if (!projectDraft.name.trim()) return;
     await perform('Saving project', async () => {
       if (editingProject) {
-        const { id, name, description, version } = await api<Omit<Project, 'document_ids'>>(`/projects/${editingProject.id}`, {
-          method: 'PATCH',
-          body: JSON.stringify({ ...projectDraft, expected_version: editingProject.version }),
-        });
-        setProjects((current) => current.map((project) => (project.id === id ? { ...project, name, description, version } : project)));
+        const { id, name, description, version } = await api<Omit<Project, 'document_ids'>>(
+          `/projects/${editingProject.id}`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify({ ...projectDraft, expected_version: editingProject.version }),
+          },
+        );
+        setProjects((current) =>
+          current.map((project) =>
+            project.id === id ? { ...project, name, description, version } : project,
+          ),
+        );
       } else {
         const { id } = await api<Omit<Project, 'document_ids'>>('/projects', {
           method: 'POST',
@@ -641,7 +667,10 @@ export default function App() {
     await perform('Preparing example', async () => {
       const doc = await api<Paper>('/demo', { method: 'POST' });
       if (doc.candidates === 0 && doc.reviewed === 0) {
-        await api(`/documents/${doc.id}/extract`, { method: 'POST', body: JSON.stringify({ mode: 'offline' }) });
+        await api(`/documents/${doc.id}/extract`, {
+          method: 'POST',
+          body: JSON.stringify({ mode: 'offline' }),
+        });
       }
       if (projectId) await api(`/projects/${projectId}/papers/${doc.id}`, { method: 'PUT' });
       const { g, ps } = await reload(doc.id);
@@ -649,7 +678,9 @@ export default function App() {
       choosePaper(ps.find((p) => p.id === doc.id)!);
       setSelectedId(target);
       await refreshRuns(doc.id);
-      setNotice('Example ready. These are offline source-structure suggestions; scientific assessments remain unknown.');
+      setNotice(
+        'Example ready. These are offline source-structure suggestions; scientific assessments remain unknown.',
+      );
     });
   }
 
@@ -684,8 +715,14 @@ export default function App() {
       setTrail(ROOT_TRAIL);
       setSelectedId(g.nodes.find((n) => n.run_id === result.id && n.candidate)?.id ?? null);
       const tex = result.source_tex;
-      const sourceNote = tex?.error ? ' ' + tex.error : tex?.edges_added !== undefined ? ` TeX added ${tex.edges_added} links.` : '';
-      const reuseNote = result.reused_nodes ? ` Reused ${result.reused_nodes} saved ${result.reused_nodes === 1 ? 'node' : 'nodes'}.` : '';
+      const sourceNote = tex?.error
+        ? ' ' + tex.error
+        : tex?.edges_added !== undefined
+          ? ` TeX added ${tex.edges_added} links.`
+          : '';
+      const reuseNote = result.reused_nodes
+        ? ` Reused ${result.reused_nodes} saved ${result.reused_nodes === 1 ? 'node' : 'nodes'}.`
+        : '';
       const coverageNote = result.coverage === 'partial' ? ' The model received a bounded excerpt.' : '';
       const semanticNote =
         result.semantic?.status === 'complete'
@@ -693,7 +730,9 @@ export default function App() {
           : result.semantic?.status === 'unavailable'
             ? ' Semantic retrieval was unavailable. Standard offline extraction completed.'
             : '';
-      setNotice(`${result.count} nodes and ${result.edges} relationships proposed.${reuseNote}${sourceNote}${coverageNote}${semanticNote}`);
+      setNotice(
+        `${result.count} nodes and ${result.edges} relationships proposed.${reuseNote}${sourceNote}${coverageNote}${semanticNote}`,
+      );
     });
   }
 
@@ -705,7 +744,8 @@ export default function App() {
         body: JSON.stringify({ action, expected_version: selected.version, knowledge, note }),
       });
       await reload();
-      if (action === 'reject') setSelectedId(paperNodes.find((n) => n.candidate && n.id !== selected.id)?.id ?? null);
+      if (action === 'reject')
+        setSelectedId(paperNodes.find((n) => n.candidate && n.id !== selected.id)?.id ?? null);
       setNotice(
         action === 'accept'
           ? 'Candidate accepted. Scientific assessments retain their recorded values.'
@@ -724,7 +764,11 @@ export default function App() {
           body: JSON.stringify({ expected_version: selected.version, knowledge, note, presentation }),
         });
         await reload();
-        setNotice(selected.candidate ? 'Changes saved. This claim is still awaiting review.' : 'Changes saved with revision history.');
+        setNotice(
+          selected.candidate
+            ? 'Changes saved. This claim is still awaiting review.'
+            : 'Changes saved with revision history.',
+        );
       },
       true,
     );
@@ -732,7 +776,10 @@ export default function App() {
 
   async function reviewRelationship(edge: GraphEdge, action: 'accept' | 'reject') {
     await perform('Reviewing relationship', async () => {
-      await api(`/proposals/${edge.id}/review`, { method: 'POST', body: JSON.stringify({ action, expected_version: edge.version ?? 1 }) });
+      await api(`/proposals/${edge.id}/review`, {
+        method: 'POST',
+        body: JSON.stringify({ action, expected_version: edge.version ?? 1 }),
+      });
       await reload();
     });
   }
@@ -767,7 +814,10 @@ export default function App() {
     await perform('Updating graph view', async () => {
       await api('/graph/presentation', {
         method: 'PATCH',
-        body: JSON.stringify({ collapsed, nodes: nodes.map((n) => ({ id: n.id, expected_graph_version: n.graph_version ?? 0 })) }),
+        body: JSON.stringify({
+          collapsed,
+          nodes: nodes.map((n) => ({ id: n.id, expected_graph_version: n.graph_version ?? 0 })),
+        }),
       });
       await refreshPaperGraph();
     });
@@ -778,7 +828,10 @@ export default function App() {
     await perform('Deleting node', async () => {
       await api(`/graph/nodes/${selected.id}`, {
         method: 'DELETE',
-        body: JSON.stringify({ expected_version: selected.version, expected_graph_version: selected.graph_version ?? 0 }),
+        body: JSON.stringify({
+          expected_version: selected.version,
+          expected_graph_version: selected.graph_version ?? 0,
+        }),
       });
       await reload();
       setSelectedId(null);
@@ -797,13 +850,27 @@ export default function App() {
   function openNewEdgeModal() {
     setEditedEdge(null);
     setEdgeDraft({
-      source: selected?.type !== 'source' && selected ? selected.id : paperNodes.find((n) => n.type !== 'source')?.id ?? '',
+      source:
+        selected?.type !== 'source' && selected
+          ? selected.id
+          : (paperNodes.find((n) => n.type !== 'source')?.id ?? ''),
       target: '',
     });
     setModal('edge');
   }
 
-  const graphViewKey = JSON.stringify([paperId, projectId, activeRunId, graphMode, traceRoot, query, kind, status, showAll, showProvenance]);
+  const graphViewKey = JSON.stringify([
+    paperId,
+    projectId,
+    activeRunId,
+    graphMode,
+    traceRoot,
+    query,
+    kind,
+    status,
+    showAll,
+    showProvenance,
+  ]);
   if (!graphViews.current.has(graphViewKey)) {
     if (graphViews.current.size > 100) graphViews.current.delete(graphViews.current.keys().next().value!);
     graphViews.current.set(graphViewKey, {});
@@ -826,13 +893,38 @@ export default function App() {
 
   const paletteCommands = useMemo<PaletteCommand[]>(() => {
     const cmds: PaletteCommand[] = [
-      { id: 'overview', label: 'Show Paper overview', group: 'Graph view', run: () => graphOverview('overview') },
+      {
+        id: 'overview',
+        label: 'Show Paper overview',
+        group: 'Graph view',
+        run: () => graphOverview('overview'),
+      },
       { id: 'all', label: 'Show All nodes', group: 'Graph view', run: () => graphOverview('all') },
-      { id: 'collapse', label: 'Collapse all cards to compact markers', group: 'Density', run: () => void collapseNodes(true) },
+      {
+        id: 'collapse',
+        label: 'Collapse all cards to compact markers',
+        group: 'Density',
+        run: () => void collapseNodes(true),
+      },
       { id: 'expand', label: 'Expand all cards', group: 'Density', run: () => void collapseNodes(false) },
-      { id: 'split', label: splitPdf ? 'Close Split PDF peek' : 'Open Split PDF peek', group: 'Reader', run: toggleSplitPdf },
-      { id: 'rail', label: sidebarCollapsed ? 'Expand global sidebar' : 'Collapse sidebar to icon rail', group: 'Workspace', run: toggleSidebar },
-      { id: 'outline', label: outlineOpen ? 'Hide paper outline' : 'Show paper outline', group: 'Workspace', run: () => setOutlineOpen((v) => !v) },
+      {
+        id: 'split',
+        label: splitPdf ? 'Close Split PDF peek' : 'Open Split PDF peek',
+        group: 'Reader',
+        run: toggleSplitPdf,
+      },
+      {
+        id: 'rail',
+        label: sidebarCollapsed ? 'Expand global sidebar' : 'Collapse sidebar to icon rail',
+        group: 'Workspace',
+        run: toggleSidebar,
+      },
+      {
+        id: 'outline',
+        label: outlineOpen ? 'Hide paper outline' : 'Show paper outline',
+        group: 'Workspace',
+        run: () => setOutlineOpen((v) => !v),
+      },
       {
         id: 'pending',
         label: 'Filter: Unreviewed candidates only',
@@ -866,7 +958,8 @@ export default function App() {
         },
       },
     ];
-    if (canAddLink) cmds.push({ id: 'add-link', label: 'Add link between nodes', group: 'Edit', run: openNewEdgeModal });
+    if (canAddLink)
+      cmds.push({ id: 'add-link', label: 'Add link between nodes', group: 'Edit', run: openNewEdgeModal });
     return cmds;
   }, [splitPdf, sidebarCollapsed, outlineOpen, canAddLink, paperNodes, selected]);
 
@@ -954,7 +1047,11 @@ export default function App() {
 
           <div className="sidebar-section-label">WORKSPACE</div>
           <nav className="main-nav" aria-label="Workspace">
-            <button className={view === 'overview' ? 'active' : ''} title="Project map" onClick={() => setView('overview')}>
+            <button
+              className={view === 'overview' ? 'active' : ''}
+              title="Project map"
+              onClick={() => setView('overview')}
+            >
               <Layers3 size={17} />
               <span>Project map</span>
               <ChevronRight size={13} />
@@ -968,12 +1065,20 @@ export default function App() {
               <span>Paper graph</span>
               <ChevronRight size={13} />
             </button>
-            <button className={view === 'library' ? 'active' : ''} title="Paper library" onClick={() => setView('library')}>
+            <button
+              className={view === 'library' ? 'active' : ''}
+              title="Paper library"
+              onClick={() => setView('library')}
+            >
               <BookOpen size={17} />
               <span>Paper library</span>
               <span className="nav-count">{scopePapers.length}</span>
             </button>
-            <button className={view === 'review' ? 'active' : ''} title="Review inbox" onClick={() => setView('review')}>
+            <button
+              className={view === 'review' ? 'active' : ''}
+              title="Review inbox"
+              onClick={() => setView('review')}
+            >
               <CheckCircle2 size={17} />
               <span>Review inbox</span>
               {totalPending > 0 && <span className="nav-count pending-count">{totalPending}</span>}
@@ -993,7 +1098,11 @@ export default function App() {
               <small>{papers.length}</small>
             </button>
             {projects.map((p) => (
-              <button key={p.id} className={projectId === p.id ? 'selected' : ''} onClick={() => chooseProject(p.id)}>
+              <button
+                key={p.id}
+                className={projectId === p.id ? 'selected' : ''}
+                onClick={() => chooseProject(p.id)}
+              >
                 <span className="project-dot">{p.name.slice(0, 1).toUpperCase()}</span>
                 <span>{p.name}</span>
                 <small>{p.document_ids.length}</small>
@@ -1003,7 +1112,12 @@ export default function App() {
 
           <div className="library-heading">
             <span className="sidebar-section-label">YOUR PAPERS</span>
-            <button className="icon-button" onClick={() => uploadRef.current?.click()} disabled={!!busy} aria-label="Import a paper">
+            <button
+              className="icon-button"
+              onClick={() => uploadRef.current?.click()}
+              disabled={!!busy}
+              aria-label="Import a paper"
+            >
               <Plus size={16} />
             </button>
           </div>
@@ -1034,12 +1148,22 @@ export default function App() {
               </div>
             )}
           </div>
-          <button className="import-button" onClick={() => uploadRef.current?.click()} disabled={!!busy} title="Import PDF">
+          <button
+            className="import-button"
+            onClick={() => uploadRef.current?.click()}
+            disabled={!!busy}
+            title="Import PDF"
+          >
             <Plus size={16} />
             <span>Import a paper</span>
             <span className="import-tag">PDF</span>
           </button>
-          <button className="import-button" onClick={() => setModal('zotero')} disabled={!!busy} title="Import from Zotero">
+          <button
+            className="import-button"
+            onClick={() => setModal('zotero')}
+            disabled={!!busy}
+            title="Import from Zotero"
+          >
             <BookOpen size={16} />
             <span>Import from Zotero</span>
           </button>
@@ -1064,7 +1188,11 @@ export default function App() {
               <span>
                 Personal workspace<small>Axiom · prototype 0.1</small>
               </span>
-              <button className="icon-button" aria-label="Model and extraction settings" onClick={() => setModal('extract')}>
+              <button
+                className="icon-button"
+                aria-label="Model and extraction settings"
+                onClick={() => setModal('extract')}
+              >
                 <Settings2 size={16} />
               </button>
             </div>
@@ -1076,7 +1204,11 @@ export default function App() {
             <header className="topbar compact-topbar">
               <div className="compact-topbar-left">
                 {currentProject && (
-                  <button type="button" className="text-button project-back-btn" onClick={() => setView('overview')}>
+                  <button
+                    type="button"
+                    className="text-button project-back-btn"
+                    onClick={() => setView('overview')}
+                  >
                     {currentProject.name}
                     <ChevronRight size={13} />
                   </button>
@@ -1121,7 +1253,9 @@ export default function App() {
                     >
                       <t.icon size={14} />
                       <span>{t.label}</span>
-                      {t.key === 'review' && paperPendingCount > 0 && <span className="tab-badge">{paperPendingCount}</span>}
+                      {t.key === 'review' && paperPendingCount > 0 && (
+                        <span className="tab-badge">{paperPendingCount}</span>
+                      )}
                     </button>
                   ))}
                 </nav>
@@ -1143,16 +1277,37 @@ export default function App() {
                     Zotero
                   </a>
                 ))}
-                <button className="icon-button" title="References" aria-label="References" onClick={() => setCitationSelection(null)}>
+                <button
+                  className="icon-button"
+                  title="References"
+                  aria-label="References"
+                  onClick={() => setCitationSelection(null)}
+                >
                   <BookOpen size={16} />
                 </button>
-                <button className="icon-button" title="Extraction run records" aria-label="Extraction run records" onClick={() => setModal('runs')}>
+                <button
+                  className="icon-button"
+                  title="Extraction run records"
+                  aria-label="Extraction run records"
+                  onClick={() => setModal('runs')}
+                >
                   <Clock3 size={16} />
                 </button>
-                <button className="icon-button" title="Backups" aria-label="Backups" onClick={() => setModal('backups')}>
+                <button
+                  className="icon-button"
+                  title="Backups"
+                  aria-label="Backups"
+                  onClick={() => setModal('backups')}
+                >
                   <CloudUpload size={16} />
                 </button>
-                <a className="icon-button" title="Export graph" aria-label="Export graph" href="/api/export" download>
+                <a
+                  className="icon-button"
+                  title="Export graph"
+                  aria-label="Export graph"
+                  href="/api/export"
+                  download
+                >
                   <ArrowDownToLine size={16} />
                 </a>
                 <button
@@ -1173,10 +1328,23 @@ export default function App() {
               <div className="breadcrumb">
                 <span>Workspace</span>
                 <ChevronRight size={13} />
-                <strong>{view === 'overview' ? 'Project map' : view === 'library' ? 'Paper library' : view === 'review' ? 'Review inbox' : 'Paper graph'}</strong>
+                <strong>
+                  {view === 'overview'
+                    ? 'Project map'
+                    : view === 'library'
+                      ? 'Paper library'
+                      : view === 'review'
+                        ? 'Review inbox'
+                        : 'Paper graph'}
+                </strong>
               </div>
               <div className="topbar-right">
-                <button type="button" className="quick-jump-btn" aria-label="Quick jump" onClick={() => setPaletteOpen(true)}>
+                <button
+                  type="button"
+                  className="quick-jump-btn"
+                  aria-label="Quick jump"
+                  onClick={() => setPaletteOpen(true)}
+                >
                   <Search size={13} />
                   <span>Quick jump…</span>
                   <kbd>⌘K</kbd>
@@ -1197,7 +1365,9 @@ export default function App() {
             </header>
           )}
 
-          <main className={`main-content ${inPaperWorkspace ? 'paper-workspace compact-paper-workspace' : ''}`}>
+          <main
+            className={`main-content ${inPaperWorkspace ? 'paper-workspace compact-paper-workspace' : ''}`}
+          >
             {!inPaperWorkspace && (
               <>
                 <div className="page-heading">
@@ -1237,7 +1407,11 @@ export default function App() {
                     }}
                   >
                     <Sparkles size={16} />
-                    {paper ? 'Extract knowledge' : papers.length ? 'Import a paper' : 'Import your first paper'}
+                    {paper
+                      ? 'Extract knowledge'
+                      : papers.length
+                        ? 'Import a paper'
+                        : 'Import your first paper'}
                   </button>
                 </div>
                 <div className="overview-strip">
@@ -1295,7 +1469,11 @@ export default function App() {
               <div role="status" className="alert success">
                 <CheckCircle2 size={15} />
                 <span>{notice}</span>
-                <button className="icon-button" aria-label="Dismiss notification" onClick={() => setNotice('')}>
+                <button
+                  className="icon-button"
+                  aria-label="Dismiss notification"
+                  onClick={() => setNotice('')}
+                >
                   <X size={15} />
                 </button>
               </div>
@@ -1316,7 +1494,9 @@ export default function App() {
                   <div className="projects-landing">
                     <Layers3 size={35} />
                     <h2>Your research has more than one thread.</h2>
-                    <p>Create a project to organize shared papers and build a map of the ideas connecting them.</p>
+                    <p>
+                      Create a project to organize shared papers and build a map of the ideas connecting them.
+                    </p>
                     <button className="button primary" onClick={() => editProject(null)}>
                       <Plus size={15} />
                       Create project
@@ -1348,7 +1528,7 @@ export default function App() {
                             </button>
                           )}
                           <FileText size={15} />
-                          <span>{paper ? paper.title : currentProject?.name ?? 'All research'}</span>
+                          <span>{paper ? paper.title : (currentProject?.name ?? 'All research')}</span>
                         </div>
                         <div className="panel-actions">
                           <button
@@ -1385,7 +1565,9 @@ export default function App() {
                             >
                               <t.icon size={15} />
                               {t.label}
-                              {t.key === 'review' && paperPendingCount > 0 && <span>{paperPendingCount}</span>}
+                              {t.key === 'review' && paperPendingCount > 0 && (
+                                <span>{paperPendingCount}</span>
+                              )}
                             </button>
                           ))}
                         </div>
@@ -1400,7 +1582,12 @@ export default function App() {
                   {inPaperWorkspace && (view === 'graph' || view === 'reader' || view === 'review') && (
                     <div className="context-strip">
                       <div className="context-strip-left">
-                        <button type="button" className="context-back-btn" disabled={!navigation.length} onClick={back}>
+                        <button
+                          type="button"
+                          className="context-back-btn"
+                          disabled={!navigation.length}
+                          onClick={back}
+                        >
                           <ArrowLeft size={13} />
                           Back
                         </button>
@@ -1430,9 +1617,7 @@ export default function App() {
                               </button>
                             </span>
                           ))}
-                          {tracing && traceNode && (
-                            <span className="trace-pill">{humanize(graphMode)}</span>
-                          )}
+                          {tracing && traceNode && <span className="trace-pill">{humanize(graphMode)}</span>}
                         </nav>
                       </div>
 
@@ -1451,7 +1636,11 @@ export default function App() {
                                 }}
                               />
                               {query && (
-                                <button className="icon-button" onClick={() => setQuery('')} aria-label="Clear search">
+                                <button
+                                  className="icon-button"
+                                  onClick={() => setQuery('')}
+                                  aria-label="Clear search"
+                                >
                                   <X size={12} />
                                 </button>
                               )}
@@ -1547,7 +1736,10 @@ export default function App() {
 
                   <div
                     className={`workspace-body ${
-                      (selected && view !== 'library' && view !== 'analysis') || (view === 'reader' && sourceAnchor) ? 'with-inspector' : ''
+                      (selected && view !== 'library' && view !== 'analysis') ||
+                      (view === 'reader' && sourceAnchor)
+                        ? 'with-inspector'
+                        : ''
                     } ${paper && (view === 'graph' || view === 'reader') && outlineOpen ? 'with-outline' : ''} ${
                       showSplitPane ? 'with-split-pdf' : ''
                     }`}
@@ -1588,7 +1780,11 @@ export default function App() {
                                 <BookOpen size={15} />
                                 From Zotero
                               </button>
-                              <button className="button" disabled={!!busy} onClick={() => uploadRef.current?.click()}>
+                              <button
+                                className="button"
+                                disabled={!!busy}
+                                onClick={() => uploadRef.current?.click()}
+                              >
                                 <Upload size={15} />
                                 Import PDF
                               </button>
@@ -1657,7 +1853,11 @@ export default function App() {
                             Inspect, refine, and connect what you discover.
                           </p>
                           <div>
-                            <button className="button primary" onClick={() => uploadRef.current?.click()} disabled={!!busy}>
+                            <button
+                              className="button primary"
+                              onClick={() => uploadRef.current?.click()}
+                              disabled={!!busy}
+                            >
                               <Upload size={15} />
                               Import a research PDF
                             </button>
@@ -1700,7 +1900,9 @@ export default function App() {
                             </div>
                             <span className="badge claim">No automatic promotion</span>
                           </div>
-                          <p className="subtle">Cards show excerpts. Select a claim for its full statement and equations.</p>
+                          <p className="subtle">
+                            Cards show excerpts. Select a claim for its full statement and equations.
+                          </p>
                           <SemanticEvidence report={activeRun?.config.semantic} onSource={openSource} />
                           {reviewNodes.length ? (
                             reviewNodes.slice(0, reviewLimit).map((n) => (
@@ -1735,7 +1937,11 @@ export default function App() {
                           ) : (
                             <div className="review-complete">
                               <ShieldCheck size={35} />
-                              <h3>{paperNodes.some((n) => n.candidate) ? 'No candidates match your filters.' : 'No candidates in this view.'}</h3>
+                              <h3>
+                                {paperNodes.some((n) => n.candidate)
+                                  ? 'No candidates match your filters.'
+                                  : 'No candidates in this view.'}
+                              </h3>
                               <p>Accepted records and rejected proposals remain in the audit history.</p>
                             </div>
                           )}
@@ -1745,7 +1951,9 @@ export default function App() {
                             </button>
                           )}
                           {reviewEdges.length > 0 && (
-                            <h3 className="review-connections-title">Connection proposals · {reviewEdges.length}</h3>
+                            <h3 className="review-connections-title">
+                              Connection proposals · {reviewEdges.length}
+                            </h3>
                           )}
                           {reviewEdges.slice(0, edgeReviewLimit).map((e) => (
                             <article className="edge-review" key={e.id}>
@@ -1756,7 +1964,12 @@ export default function App() {
                                   aria-label="Inspect first relationship claim"
                                   onClick={() => setSelectedId(e.source)}
                                 >
-                                  <MathText text={mathExcerpt(graph.nodes.find((n) => n.id === e.source)?.statement ?? '', 400)} />
+                                  <MathText
+                                    text={mathExcerpt(
+                                      graph.nodes.find((n) => n.id === e.source)?.statement ?? '',
+                                      400,
+                                    )}
+                                  />
                                 </button>{' '}
                                 →{' '}
                                 <button
@@ -1764,7 +1977,12 @@ export default function App() {
                                   aria-label="Inspect second relationship claim"
                                   onClick={() => setSelectedId(e.target)}
                                 >
-                                  <MathText text={mathExcerpt(graph.nodes.find((n) => n.id === e.target)?.statement ?? '', 400)} />
+                                  <MathText
+                                    text={mathExcerpt(
+                                      graph.nodes.find((n) => n.id === e.target)?.statement ?? '',
+                                      400,
+                                    )}
+                                  />
                                 </button>
                               </p>
                               <p>
@@ -1802,7 +2020,13 @@ export default function App() {
                         <>
                           <div className={`canvas-context ${!outlineOpen ? 'with-reopen-offset' : ''}`}>
                             <span className="canvas-context-dot" />
-                            <span>{tracing ? humanize(graphMode) : graphMode === 'all' ? 'All nodes' : 'Paper overview'}</span>
+                            <span>
+                              {tracing
+                                ? humanize(graphMode)
+                                : graphMode === 'all'
+                                  ? 'All nodes'
+                                  : 'Paper overview'}
+                            </span>
                             <span>·</span>
                             <span>
                               {visibleGraph.nodes.length} of {viewCount} nodes
@@ -1903,14 +2127,19 @@ export default function App() {
                       <aside className="inspector compact-inspector" aria-label="Knowledge details">
                         <div className="inspector-heading">
                           <span>Knowledge details</span>
-                          <button className="icon-button" aria-label="Close details" onClick={() => setSourceAnchor(null)}>
+                          <button
+                            className="icon-button"
+                            aria-label="Close details"
+                            onClick={() => setSourceAnchor(null)}
+                          >
                             <X size={17} />
                           </button>
                         </div>
                         <div className="inspector-body">
                           <h3>No linked knowledge</h3>
                           <p className="subtle">
-                            No node is linked to this passage. Select another passage or add a node to the paper graph.
+                            No node is linked to this passage. Select another passage or add a node to the
+                            paper graph.
                           </p>
                         </div>
                       </aside>
@@ -1937,7 +2166,10 @@ export default function App() {
                   <span className={`run-dot ${runs[0].status === 'failed' ? 'failed' : ''}`} />
                   {runs[0].mode === 'offline' ? 'Offline structure suggestions' : 'Model-assisted extraction'}
                   <span className="subtle">
-                    · {runs[0].status} · {runs[0].config.coverage === 'partial' ? 'partial document coverage' : 'all parsed text supplied'}
+                    · {runs[0].status} ·{' '}
+                    {runs[0].config.coverage === 'partial'
+                      ? 'partial document coverage'
+                      : 'all parsed text supplied'}
                   </span>
                 </span>
                 <button className="text-button" onClick={() => setModal('runs')}>
@@ -1980,7 +2212,8 @@ export default function App() {
             }}
           >
             <p className="modal-description">
-              Create reviewable proposals from {paper ? 'this paper' : 'a local PDF'}. Original passages and extraction settings are preserved.
+              Create reviewable proposals from {paper ? 'this paper' : 'a local PDF'}. Original passages and
+              extraction settings are preserved.
             </p>
             <div className="mode-options">
               <button
@@ -1992,13 +2225,18 @@ export default function App() {
               >
                 <ShieldCheck size={21} />
                 <strong>Offline suggestions</strong>
-                <span>Structural chunks, scoped references, spaCy grammar rules and source-backed proposals. Runs on your CPU.</span>
+                <span>
+                  Structural chunks, scoped references, spaCy grammar rules and source-backed proposals. Runs
+                  on your CPU.
+                </span>
                 <span className="badge">READY TO USE</span>
               </button>
               <button className={mode === 'model' ? 'selected' : ''} onClick={() => setMode('model')}>
                 <Sparkles size={21} />
                 <strong>Model-assisted extraction</strong>
-                <span>Atomic assertions, conditions, and candidate relationships through your configured provider.</span>
+                <span>
+                  Atomic assertions, conditions, and candidate relationships through your configured provider.
+                </span>
                 <span className="badge">{health?.model_configured ? 'CONFIGURED' : 'SETUP REQUIRED'}</span>
               </button>
             </div>
@@ -2013,7 +2251,8 @@ export default function App() {
               </select>
             </label>
             <p className="subtle">
-              The selected structure guides extraction. Relationships need explicit source evidence; missing dependencies remain gaps for review.
+              The selected structure guides extraction. Relationships need explicit source evidence; missing
+              dependencies remain gaps for review.
             </p>
             {mode === 'model' && (
               <div className="provider-info">
@@ -2025,16 +2264,24 @@ export default function App() {
                       {health.endpoint}
                     </p>
                     <label className="consent">
-                      <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
+                      <input
+                        type="checkbox"
+                        checked={consent}
+                        onChange={(e) => setConsent(e.target.checked)}
+                      />
                       <span>
-                        Send selected source passages (up to 28,000 characters, including later proof/derivation sections when available) to this endpoint for this extraction.
+                        Send selected source passages (up to 28,000 characters, including later
+                        proof/derivation sections when available) to this endpoint for this extraction.
                       </span>
                     </label>
                   </>
                 ) : (
                   <>
                     <strong>Configure a model server</strong>
-                    <p>Set these environment variables before starting the backend. Compatible local servers and remote APIs can use the same adapter.</p>
+                    <p>
+                      Set these environment variables before starting the backend. Compatible local servers
+                      and remote APIs can use the same adapter.
+                    </p>
                     <pre>
                       AXIOM_MODEL_BASE_URL
                       <br />
@@ -2056,7 +2303,10 @@ export default function App() {
             <div className="modal-note">
               <CircleHelp size={16} />
               <span>
-                All proposals start unreviewed, with unknown scientific validity. Offline mode uses cached structural units and grammatical cues, with gaps visible under Analysis &amp; gaps. Model mode receives a bounded excerpt of up to 28,000 characters. Neither checks proofs or establishes scientific validity.
+                All proposals start unreviewed, with unknown scientific validity. Offline mode uses cached
+                structural units and grammatical cues, with gaps visible under Analysis &amp; gaps. Model mode
+                receives a bounded excerpt of up to 28,000 characters. Neither checks proofs or establishes
+                scientific validity.
               </span>
             </div>
             <div className="modal-footer">
@@ -2081,27 +2331,36 @@ export default function App() {
               <p>Axiom keeps the source, the normalized assertion, and your interpretation separate.</p>
               <ol>
                 <li>
-                  <strong>Import a paper.</strong> PDF text and location anchors are parsed locally. Scan-only documents need external OCR first.
+                  <strong>Import a paper.</strong> PDF text and location anchors are parsed locally. Scan-only
+                  documents need external OCR first.
                 </li>
                 <li>
-                  <strong>Propose knowledge.</strong> Offline mode suggests source sentences. Model mode requires configuration and explicit transmission consent.
+                  <strong>Propose knowledge.</strong> Offline mode suggests source sentences. Model mode
+                  requires configuration and explicit transmission consent.
                 </li>
                 <li>
-                  <strong>Review the source.</strong> Select a node, inspect its assumptions, and open its cited passage in the Source reader.
+                  <strong>Review the source.</strong> Select a node, inspect its assumptions, and open its
+                  cited passage in the Source reader.
                 </li>
                 <li>
-                  <strong>Make the judgment explicit.</strong> Accept, reject, or correct each candidate. Acceptance records review; it does not establish scientific truth.
+                  <strong>Make the judgment explicit.</strong> Accept, reject, or correct each candidate.
+                  Acceptance records review; it does not establish scientific truth.
                 </li>
                 <li>
-                  <strong>Connect the ideas.</strong> Drag between handles on accepted nodes to propose a typed, human-authored relationship with a rationale.
+                  <strong>Connect the ideas.</strong> Drag between handles on accepted nodes to propose a
+                  typed, human-authored relationship with a rationale.
                 </li>
               </ol>
               <div className="scientific-note">
                 <ShieldCheck size={18} />
-                <p>Extraction fidelity, evidence quality, and scientific validity have independent assessments. Hypotheses remain explicitly typed.</p>
+                <p>
+                  Extraction fidelity, evidence quality, and scientific validity have independent assessments.
+                  Hypotheses remain explicitly typed.
+                </p>
               </div>
               <p className="subtle">
-                The prototype has no research chatbot, cross-paper semantic matching, OCR, equation recognition, or automatic scientific verification.
+                The prototype has no research chatbot, cross-paper semantic matching, OCR, equation
+                recognition, or automatic scientific verification.
               </p>
             </div>
           </Modal>
@@ -2119,7 +2378,9 @@ export default function App() {
                 : graph.nodes.filter(
                     (n) =>
                       n.document_id ===
-                      (editedEdge?.document_id ?? graph.nodes.find((item) => item.id === edgeDraft.source)?.document_id ?? null),
+                      (editedEdge?.document_id ??
+                        graph.nodes.find((item) => item.id === edgeDraft.source)?.document_id ??
+                        null),
                   )
             }
             onClose={() => setModal(null)}
@@ -2127,7 +2388,9 @@ export default function App() {
           />
         )}
 
-        {modal === 'deleted' && <DeletedGraphItems documentId={paperId} onClose={() => setModal(null)} onChanged={reload} />}
+        {modal === 'deleted' && (
+          <DeletedGraphItems documentId={paperId} onClose={() => setModal(null)} onChanged={reload} />
+        )}
 
         {modal === 'delete-node' && selected && (
           <Modal
@@ -2138,8 +2401,13 @@ export default function App() {
           >
             <p className="modal-description">
               This hides the node and its{' '}
-              {graph.edges.filter((e) => e.type !== 'reported_in' && (e.source === selected.id || e.target === selected.id)).length}{' '}
-              connected links. Its paper, source quotations and history are retained. You can restore it from Deleted items.
+              {
+                graph.edges.filter(
+                  (e) => e.type !== 'reported_in' && (e.source === selected.id || e.target === selected.id),
+                ).length
+              }{' '}
+              connected links. Its paper, source quotations and history are retained. You can restore it from
+              Deleted items.
             </p>
             <div className="modal-footer">
               <button className="button" disabled={!!busy} onClick={() => setModal(null)}>
@@ -2155,7 +2423,10 @@ export default function App() {
 
         {modal === 'node' && (
           <Modal title="Create an assertion" onClose={() => setModal(null)}>
-            <p className="modal-description">Add your own interpretation or hypothesis. Source provenance is left empty; no evidence is inferred.</p>
+            <p className="modal-description">
+              Add your own interpretation or hypothesis. Source provenance is left empty; no evidence is
+              inferred.
+            </p>
             <label className="field-label">
               Node type
               <select
@@ -2177,7 +2448,12 @@ export default function App() {
             </label>
             <label className="field-label">
               Node name
-              <input value={newName} maxLength={160} onChange={(e) => setNewName(e.target.value)} placeholder="e.g. Main convergence result" />
+              <input
+                value={newName}
+                maxLength={160}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="e.g. Main convergence result"
+              />
             </label>
             <label className="field-label">
               Card summary
@@ -2201,7 +2477,11 @@ export default function App() {
             <MathPreview text={newNode.statement} />
             <label className="field-label">
               Conditions / scope
-              <textarea rows={2} value={newNode.conditions} onChange={(e) => setNewNode((n) => ({ ...n, conditions: e.target.value }))} />
+              <textarea
+                rows={2}
+                value={newNode.conditions}
+                onChange={(e) => setNewNode((n) => ({ ...n, conditions: e.target.value }))}
+              />
             </label>
             <div className="modal-footer">
               <button className="button" onClick={() => setModal(null)}>
@@ -2285,7 +2565,11 @@ export default function App() {
                 <button type="button" className="button" disabled={!!busy} onClick={() => setModal(null)}>
                   Cancel
                 </button>
-                <button type="submit" className="button primary" disabled={!!busy || !projectDraft.name.trim()}>
+                <button
+                  type="submit"
+                  className="button primary"
+                  disabled={!!busy || !projectDraft.name.trim()}
+                >
                   {editingProject ? 'Save project' : 'Create project'}
                 </button>
               </div>
@@ -2296,7 +2580,10 @@ export default function App() {
         {modal === 'membership' && (
           <Modal title="Organize paper by project" onClose={() => setModal(null)}>
             <p className="modal-description">{papers.find((p) => p.id === membershipPaperId)?.title}</p>
-            <p className="subtle">Select every project where this paper belongs. Removing it from a project keeps its PDF and knowledge graph.</p>
+            <p className="subtle">
+              Select every project where this paper belongs. Removing it from a project keeps its PDF and
+              knowledge graph.
+            </p>
             <div className="project-memberships">
               {projects.map((p) => (
                 <label key={p.id}>
@@ -2306,7 +2593,10 @@ export default function App() {
                     checked={p.document_ids.includes(membershipPaperId ?? '')}
                     onChange={(e) => {
                       const checked = e.target.checked;
-                      if (membershipPaperId) void perform('Updating projects', () => assignPaper(membershipPaperId, checked, p.id));
+                      if (membershipPaperId)
+                        void perform('Updating projects', () =>
+                          assignPaper(membershipPaperId, checked, p.id),
+                        );
                     }}
                   />
                   <span>
@@ -2344,7 +2634,8 @@ export default function App() {
         {modal === 'runs' && (
           <Modal title="Current extraction" onClose={() => setModal(null)}>
             <p className="modal-description">
-              The newest successful extraction supplies the graph proposals. Reviewed records and saved edits remain available after a new extraction.
+              The newest successful extraction supplies the graph proposals. Reviewed records and saved edits
+              remain available after a new extraction.
             </p>
             <div className="runs-list">
               {runs.length ? (
@@ -2352,10 +2643,13 @@ export default function App() {
                   <article key={r.id}>
                     <div>
                       <strong>{r.mode === 'offline' ? 'Offline suggestions' : r.config.model}</strong>
-                      <span className={`badge ${r.status === 'failed' ? 'hypothesis' : 'claim'}`}>{r.status}</span>
+                      <span className={`badge ${r.status === 'failed' ? 'hypothesis' : 'claim'}`}>
+                        {r.status}
+                      </span>
                     </div>
                     <p>
-                      {r.config.passage_count} of {r.config.total_passages} parsed blocks · {humanize(r.config.coverage)}
+                      {r.config.passage_count} of {r.config.total_passages} parsed blocks ·{' '}
+                      {humanize(r.config.coverage)}
                     </p>
                     {r.config.relationship_count !== undefined && (
                       <p>

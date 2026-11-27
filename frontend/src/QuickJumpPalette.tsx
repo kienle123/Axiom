@@ -181,7 +181,9 @@ export default function QuickJumpPalette({
                           <small>{entry.node.statement}</small>
                         </span>
                         <span className="palette-item-meta">
-                          {entry.node.candidate && <span className="outline-pending" title="Awaiting review" />}
+                          {entry.node.candidate && (
+                            <span className="outline-pending" title="Awaiting review" />
+                          )}
                           {entry.page ? `p. ${entry.page}` : 'Manual'}
                         </span>
                       </>
@@ -191,7 +193,9 @@ export default function QuickJumpPalette({
                         <FileText size={15} />
                         <span className="palette-item-copy">
                           <strong>{entry.paper.title}</strong>
-                          <small>{entry.paper.pages} pages · {entry.paper.reviewed} reviewed</small>
+                          <small>
+                            {entry.paper.pages} pages · {entry.paper.reviewed} reviewed
+                          </small>
                         </span>
                         <span className="palette-item-meta">Switch paper</span>
                       </>
@@ -203,7 +207,9 @@ export default function QuickJumpPalette({
                           <strong>{entry.command.label}</strong>
                           <small>{entry.command.group}</small>
                         </span>
-                        {entry.command.shortcut && <kbd className="palette-kbd">{entry.command.shortcut}</kbd>}
+                        {entry.command.shortcut && (
+                          <kbd className="palette-kbd">{entry.command.shortcut}</kbd>
+                        )}
                       </>
                     )}
                   </button>
@@ -214,8 +220,13 @@ export default function QuickJumpPalette({
         </div>
 
         <div className="palette-footer">
-          <span><kbd className="palette-kbd">↑</kbd> <kbd className="palette-kbd">↓</kbd> navigate · <kbd className="palette-kbd">Enter</kbd> select</span>
-          <span>{nodes.filter((n) => n.type !== 'source').length} nodes · {commands.length} commands</span>
+          <span>
+            <kbd className="palette-kbd">↑</kbd> <kbd className="palette-kbd">↓</kbd> navigate ·{' '}
+            <kbd className="palette-kbd">Enter</kbd> select
+          </span>
+          <span>
+            {nodes.filter((n) => n.type !== 'source').length} nodes · {commands.length} commands
+          </span>
         </div>
       </div>
     </div>

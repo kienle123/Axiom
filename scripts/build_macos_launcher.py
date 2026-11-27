@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Build a native Applications-folder launcher for the installed Axiom service."""
+
 import argparse
 import os
 import plistlib
 import shutil
-import subprocess
 import struct
+import subprocess
 import sys
 import tempfile
 import uuid
@@ -14,8 +15,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLE_ID = "local.axiom.launcher"
 
+
 def run(arguments, *, env=None):
     subprocess.run([str(x) for x in arguments], check=True, env=env)
+
 
 def build(output: Path):
     if output.exists():
@@ -27,6 +30,7 @@ def build(output: Path):
         staged.rename(output)
     return output
 
+
 def build_payload(output: Path):
     (output / "Contents/MacOS").mkdir(parents=True)
     (output / "Contents/Resources").mkdir()
@@ -34,31 +38,63 @@ def build_payload(output: Path):
         work = Path(directory)
         binary, original = work / "draw-icon", work / "original.png"
         env = {**os.environ, "CLANG_MODULE_CACHE_PATH": str(work / "clang-cache")}
-        run(["/usr/bin/xcrun", "clang", "-fobjc-arc", "-framework", "AppKit",
-             ROOT / "scripts/macos/Launcher.m", "-o", output / "Contents/MacOS/Axiom"], env=env)
-        run(["/usr/bin/xcrun", "clang", "-fobjc-arc", "-framework", "AppKit",
-             ROOT / "scripts/macos/LauncherIcon.m", "-o", binary], env=env)
+        run(
+            [
+                "/usr/bin/xcrun",
+                "clang",
+                "-fobjc-arc",
+                "-framework",
+                "AppKit",
+                ROOT / "scripts/macos/Launcher.m",
+                "-o",
+                output / "Contents/MacOS/Axiom",
+            ],
+            env=env,
+        )
+        run(
+            [
+                "/usr/bin/xcrun",
+                "clang",
+                "-fobjc-arc",
+                "-framework",
+                "AppKit",
+                ROOT / "scripts/macos/LauncherIcon.m",
+                "-o",
+                binary,
+            ],
+            env=env,
+        )
         run([binary, original])
         # Modern macOS ICNS containers support PNG payloads at native resolutions.
         # Include both 512px and Retina 1024px representations.
         small = work / "512.png"
         run(["/usr/bin/sips", "-z", "512", "512", original, "--out", small])
         icon = output / "Contents/Resources/Axiom.icns"
-        chunks = b"".join(kind + struct.pack(">I", len(png) + 8) + png
-                          for kind, png in ((b"ic09", small.read_bytes()), (b"ic10", original.read_bytes())))
+        chunks = b"".join(
+            kind + struct.pack(">I", len(png) + 8) + png
+            for kind, png in ((b"ic09", small.read_bytes()), (b"ic10", original.read_bytes()))
+        )
         icon.write_bytes(b"icns" + struct.pack(">I", len(chunks) + 8) + chunks)
         run(["/usr/bin/sips", "-g", "pixelWidth", "-g", "pixelHeight", icon])
     info_file = output / "Contents/Info.plist"
-    info = {"CFBundleIdentifier": BUNDLE_ID, "CFBundleName": "Axiom",
-                 "CFBundleDisplayName": "Axiom", "CFBundleShortVersionString": "0.1.0",
-                 "CFBundleVersion": "1", "CFBundleIconFile": "Axiom.icns",
-                 "CFBundleExecutable": "Axiom", "CFBundlePackageType": "APPL",
-                 "CFBundleInfoDictionaryVersion": "6.0", "NSHighResolutionCapable": True,
-                 "NSHumanReadableCopyright": "Axiom local research workspace"}
+    info = {
+        "CFBundleIdentifier": BUNDLE_ID,
+        "CFBundleName": "Axiom",
+        "CFBundleDisplayName": "Axiom",
+        "CFBundleShortVersionString": "0.1.0",
+        "CFBundleVersion": "1",
+        "CFBundleIconFile": "Axiom.icns",
+        "CFBundleExecutable": "Axiom",
+        "CFBundlePackageType": "APPL",
+        "CFBundleInfoDictionaryVersion": "6.0",
+        "NSHighResolutionCapable": True,
+        "NSHumanReadableCopyright": "Axiom local research workspace",
+    }
     info_file.write_bytes(plistlib.dumps(info))
     run(["/usr/bin/codesign", "--force", "--deep", "--sign", "-", output])
     run(["/usr/bin/codesign", "--verify", "--deep", "--strict", output])
     return output
+
 
 def install(bundle: Path, applications: Path):
     info = plistlib.loads((bundle / "Contents/Info.plist").read_bytes())
@@ -91,6 +127,7 @@ def install(bundle: Path, applications: Path):
         print(f"Previous launcher retained at {previous}")
     return target
 
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "output/Axiom.app")
@@ -110,6 +147,7 @@ def main():
             run(["/usr/bin/open", bundle])
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
         parser.exit(1, f"Axiom launcher: {exc}\n")
+
 
 if __name__ == "__main__":
     main()

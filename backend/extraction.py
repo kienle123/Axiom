@@ -1,11 +1,14 @@
 """Provider boundary: inputs are immutable passage IDs, outputs are untrusted proposals."""
+
 import json
 import os
 import re
 from typing import Protocol
 from urllib.parse import urlsplit
+
 import httpx
-from .models import Anchor, Extraction, ExtractedNode, NodeType
+
+from .models import Extraction
 from .parsing import normalize
 
 PROMPT_VERSION = "paper-structure-v3"
@@ -41,6 +44,7 @@ conclusions derived_from that derivation do not follow from each premise individ
 Do not merge claims across incompatible conditions. All output is candidate knowledge for human review.
 """
 
+
 def public_endpoint():
     """Never persist or display credentials/query tokens accidentally embedded in a URL."""
     raw = os.getenv("AXIOM_MODEL_BASE_URL", "")
@@ -56,66 +60,98 @@ def public_endpoint():
     except ValueError:
         return "[invalid endpoint]"
 
+
 class Provider(Protocol):
     def extract(self, passages: list[dict]) -> tuple[Extraction, str]: ...
 
+
 class OfflineProvider:
     """Local structural chunks, scoped references and grammatical rules."""
-    def __init__(self,paper_kind="auto",cache=None,math_source=None,tex_source=None,semantic=None):
-        self.paper_kind=paper_kind
-        self.cache=cache
-        self.analysis=None
-        self.cache_info=None
-        self.math_source=math_source
-        self.tex_source=tex_source
-        self.tex_report=None
-        self.semantic=semantic
-        self.semantic_report=None
-    def extract(self,passages):
-        from .offline_pipeline import analyze,fingerprint
-        key=fingerprint(passages,self.paper_kind)
+
+    def __init__(self, paper_kind="auto", cache=None, math_source=None, tex_source=None, semantic=None):
+        self.paper_kind = paper_kind
+        self.cache = cache
+        self.analysis = None
+        self.cache_info = None
+        self.math_source = math_source
+        self.tex_source = tex_source
+        self.tex_report = None
+        self.semantic = semantic
+        self.semantic_report = None
+
+    def extract(self, passages):
+        from .offline_pipeline import analyze, fingerprint
+
+        key = fingerprint(passages, self.paper_kind)
         if self.cache:
-            self.analysis,self.cache_info=self.cache.get_or_build(key,lambda:analyze(passages,self.paper_kind))
+            self.analysis, self.cache_info = self.cache.get_or_build(
+                key, lambda: analyze(passages, self.paper_kind)
+            )
         else:
-            self.analysis=analyze(passages,self.paper_kind)
-            self.cache_info={"hit":False,"key":key}
-        result=Extraction.model_validate(self.analysis['extraction'])
+            self.analysis = analyze(passages, self.paper_kind)
+            self.cache_info = {"hit": False, "key": key}
+        result = Extraction.model_validate(self.analysis["extraction"])
         if self.tex_source:
             from .source_tex import add_tex_edges
-            result,self.tex_report=add_tex_edges(result,self.tex_source)
+
+            result, self.tex_report = add_tex_edges(result, self.tex_source)
         if self.semantic:
             from .semantic_retrieval import review_evidence
-            self.semantic_report=review_evidence(self.analysis,result,*self.semantic)
+
+            self.semantic_report = review_evidence(self.analysis, result, *self.semantic)
         if self.math_source:
             import copy
+
             from .source_math import enrich_extraction
-            result,report=enrich_extraction(result,self.math_source)
-            self.analysis=copy.deepcopy(self.analysis)
-            self.analysis['source_math']=report
-        return result,result.model_dump_json()
+
+            result, report = enrich_extraction(result, self.math_source)
+            self.analysis = copy.deepcopy(self.analysis)
+            self.analysis["source_math"] = report
+        return result, result.model_dump_json()
+
 
 class CompatibleProvider:
     """OpenAI-compatible HTTP transport, usable with a local or remote model server."""
-    def __init__(self,paper_kind="auto"):
-        self.paper_kind=paper_kind
+
+    def __init__(self, paper_kind="auto"):
+        self.paper_kind = paper_kind
         self.base = os.getenv("AXIOM_MODEL_BASE_URL", "").rstrip("/")
         self.model = os.getenv("AXIOM_MODEL", "")
         self.key = os.getenv("AXIOM_MODEL_API_KEY", "")
         if not self.base or not self.model:
             raise ValueError("Set AXIOM_MODEL_BASE_URL and AXIOM_MODEL before using model extraction")
         url = urlsplit(self.base)
-        if url.scheme not in {"http", "https"} or not url.netloc or url.username or url.password or url.query or url.fragment:
-            raise ValueError("Model endpoint must be an HTTP(S) base URL without embedded credentials or query parameters")
+        if (
+            url.scheme not in {"http", "https"}
+            or not url.netloc
+            or url.username
+            or url.password
+            or url.query
+            or url.fragment
+        ):
+            raise ValueError(
+                "Model endpoint must be an HTTP(S) base URL without embedded credentials or query parameters"
+            )
         if url.scheme != "https" and url.hostname not in {"localhost", "127.0.0.1", "::1"}:
             raise ValueError("Use HTTPS for remote model providers")
 
     def extract(self, passages):
         headers = {"Authorization": f"Bearer {self.key}"} if self.key else {}
-        payload = {"model": self.model, "temperature": 0,
-            "messages": [{"role": "system", "content": SYSTEM_PROMPT},
-                         {"role": "user", "content": json.dumps({"paper_kind_requested":self.paper_kind,"passages": passages})}],
-            "response_format": {"type": "json_schema", "json_schema": {
-                "name": "scientific_extraction", "strict": True, "schema": strict_schema()}}}
+        payload = {
+            "model": self.model,
+            "temperature": 0,
+            "messages": [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {
+                    "role": "user",
+                    "content": json.dumps({"paper_kind_requested": self.paper_kind, "passages": passages}),
+                },
+            ],
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": "scientific_extraction", "strict": True, "schema": strict_schema()},
+            },
+        }
         with httpx.Client(timeout=180) as client:
             response = client.post(f"{self.base}/chat/completions", headers=headers, json=payload)
             response.raise_for_status()
@@ -123,11 +159,13 @@ class CompatibleProvider:
         self.last_raw = raw
         return Extraction.model_validate_json(raw), raw
 
+
 def strict_schema():
     """Strict structured-output servers require every object property to be required."""
     schema = Extraction.model_json_schema()
-    schema["properties"]["nodes"]["maxItems"]=40
-    schema["properties"]["edges"]["maxItems"]=100
+    schema["properties"]["nodes"]["maxItems"] = 40
+    schema["properties"]["edges"]["maxItems"] = 100
+
     def visit(value):
         if isinstance(value, dict):
             value.pop("default", None)
@@ -139,8 +177,10 @@ def strict_schema():
         elif isinstance(value, list):
             for child in value:
                 visit(child)
+
     visit(schema)
     return schema
+
 
 def validate_provenance(extraction: Extraction, passages: list[dict]):
     known = {p["id"]: p["text"] for p in passages}
@@ -155,30 +195,53 @@ def validate_provenance(extraction: Extraction, passages: list[dict]):
 
     for edge in extraction.edges:
         for anchor in edge.anchors:
-            if anchor.passage_id not in known or normalize(anchor.quote) not in normalize(known[anchor.passage_id]):
+            if anchor.passage_id not in known or normalize(anchor.quote) not in normalize(
+                known[anchor.passage_id]
+            ):
                 raise ValueError("Relationship evidence must quote a supplied source passage")
+
 
 def extraction_input(passages: list[dict]) -> list[dict]:
     """A bounded, source-ordered selection includes later proof/derivation structure."""
-    selected={};used=0
+    selected = {}
+    used = 0
+
     def add(index):
         nonlocal used
-        p=passages[index]
-        if index in selected or used+len(p["text"])>28000:return
-        selected[index]={"id":p["id"],"page":p["page"],"text":p["text"]}
-        used+=len(p["text"])
-    for i in range(min(3,len(passages))):add(i)
+        p = passages[index]
+        if index in selected or used + len(p["text"]) > 28000:
+            return
+        selected[index] = {"id": p["id"], "page": p["page"], "text": p["text"]}
+        used += len(p["text"])
+
+    for i in range(min(3, len(passages))):
+        add(i)
+
     def score(p):
-        text=p['text']
-        if re.match(r"(?:\[\d+\]|\d+\.)\s",text):return -1
-        if re.search(r"(?:^|[.!?]\s+)(?:Theorem|Lemma|Proof|Proposition|Corollary|Derivation|Experiment)\b",text):return 4
-        if re.search(r"\b(?:using|from|by|combining)\b.*\b(?:Lemma|Theorem|Equation)\b",text,re.I):return 3
-        if re.search(r"\b(?:we|our)\b.*\b(?:perform|conduct|measure|derive|obtain|prove|find|observe)\w*",text,re.I):return 2
+        text = p["text"]
+        if re.match(r"(?:\[\d+\]|\d+\.)\s", text):
+            return -1
+        if re.search(
+            r"(?:^|[.!?]\s+)(?:Theorem|Lemma|Proof|Proposition|Corollary|Derivation|Experiment)\b", text
+        ):
+            return 4
+        if re.search(r"\b(?:using|from|by|combining)\b.*\b(?:Lemma|Theorem|Equation)\b", text, re.I):
+            return 3
+        if re.search(
+            r"\b(?:we|our)\b.*\b(?:perform|conduct|measure|derive|obtain|prove|find|observe)\w*", text, re.I
+        ):
+            return 2
         return 0
-    for i in sorted(range(len(passages)),key=lambda i:(-score(passages[i]),i)):
-        if score(passages[i])>0:add(i)
+
+    for i in sorted(range(len(passages)), key=lambda i: (-score(passages[i]), i)):
+        if score(passages[i]) > 0:
+            add(i)
     # Give the rest of the paper some representation before filling in source order.
     for section in range(10):
-        for i in range(section*len(passages)//10,min((section*len(passages)//10)+2,len(passages))):add(i)
-    for i in range(len(passages)):add(i)
+        for i in range(
+            section * len(passages) // 10, min((section * len(passages) // 10) + 2, len(passages))
+        ):
+            add(i)
+    for i in range(len(passages)):
+        add(i)
     return [selected[i] for i in sorted(selected)]

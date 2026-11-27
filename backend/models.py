@@ -1,12 +1,16 @@
 """Versioned contracts shared by extraction, review, and portable exports."""
+
 from enum import StrEnum
 from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 SCHEMA_VERSION = "1.2"
 
+
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
 
 class NodeType(StrEnum):
     concept = "concept"
@@ -27,6 +31,7 @@ class NodeType(StrEnum):
     experiment = "experiment"
     experimental_claim = "experimental_claim"
 
+
 class Relationship(StrEnum):
     requires = "requires"
     derived_from = "derived_from"
@@ -43,16 +48,20 @@ class Relationship(StrEnum):
     proved_by = "proved_by"
     tested_by = "tested_by"
 
+
 Assessment = Literal["unknown", "supported", "challenged", "not_established"]
+
 
 class Evaluations(StrictModel):
     extraction_fidelity: Assessment = "unknown"
     evidence_quality: Assessment = "unknown"
     scientific_validity: Assessment = "unknown"
 
+
 class Anchor(StrictModel):
     passage_id: str
     quote: str = Field(min_length=1, max_length=12000)
+
 
 class Knowledge(StrictModel):
     type: NodeType = NodeType.claim
@@ -66,22 +75,28 @@ class Knowledge(StrictModel):
     units: str = Field(default="unknown", max_length=1000)
     uncertainty: str = Field(default="unknown", max_length=12000)
     latex: str | None = Field(default=None, max_length=12000)
-    interpretation: Literal["author_assertion", "observation", "human_interpretation", "hypothesis", "unknown"] = "unknown"
+    interpretation: Literal[
+        "author_assertion", "observation", "human_interpretation", "hypothesis", "unknown"
+    ] = "unknown"
     anchors: list[Anchor] = Field(default_factory=list, max_length=100)
     evaluations: Evaluations = Field(default_factory=Evaluations)
     notes: str = Field(default="", max_length=12000)
 
+
 class ExtractedNode(Knowledge):
     key: str = Field(min_length=1, max_length=100)
+
 
 class ExtractedEdge(StrictModel):
     source_key: str
     target_key: str
     type: Relationship
     rationale: str = Field(min_length=3, max_length=12000)
-    anchors: list[Anchor] = Field(min_length=1,max_length=20)
+    anchors: list[Anchor] = Field(min_length=1, max_length=20)
+
 
 PaperKind = Literal["unknown", "proof", "derivation", "experimental", "mixed"]
+
 
 def validate_relationship_roles(source, target, relation):
     if relation == "reported_in":
@@ -94,10 +109,15 @@ def validate_relationship_roles(source, target, relation):
         raise ValueError("uses_method must point to a method")
     if relation == "measured_by" and target not in (NodeType.method, NodeType.experiment):
         raise ValueError("measured_by must point to a method or experiment")
-    if relation == "proved_by" and (source not in (NodeType.theorem, NodeType.lemma, NodeType.proposition, NodeType.corollary, NodeType.claim) or target != NodeType.proof):
+    if relation == "proved_by" and (
+        source
+        not in (NodeType.theorem, NodeType.lemma, NodeType.proposition, NodeType.corollary, NodeType.claim)
+        or target != NodeType.proof
+    ):
         raise ValueError("proved_by must connect a mathematical claim to a proof")
     if relation == "tested_by" and (source != NodeType.experimental_claim or target != NodeType.experiment):
         raise ValueError("tested_by must connect an experimental claim to a performed experiment")
+
 
 class Extraction(StrictModel):
     paper_kind: PaperKind = "unknown"
@@ -118,14 +138,15 @@ class Extraction(StrictModel):
                 raise ValueError("Every extracted node needs an original statement and source anchors")
             if node.evaluations != Evaluations():
                 raise ValueError("Extraction cannot assign scientific or review assessments")
-        node_types = {n.key:n.type for n in self.nodes}
+        node_types = {n.key: n.type for n in self.nodes}
         for edge in self.edges:
             if edge.source_key not in keys or edge.target_key not in keys:
                 raise ValueError("Relationship references an unknown candidate")
             if edge.source_key == edge.target_key:
                 raise ValueError("Self relationships are not supported")
-            validate_relationship_roles(node_types[edge.source_key],node_types[edge.target_key],edge.type)
+            validate_relationship_roles(node_types[edge.source_key], node_types[edge.target_key], edge.type)
         return self
+
 
 class Review(StrictModel):
     action: Literal["accept", "reject"]
@@ -133,17 +154,20 @@ class Review(StrictModel):
     knowledge: Knowledge | None = None
     note: str = Field(default="", max_length=12000)
 
+
 class NodePresentation(StrictModel):
     expected_graph_version: int = Field(default=0, ge=0)
     name: str | None = Field(default=None, max_length=160)
     summary: str | None = Field(default=None, max_length=1200)
     collapsed: bool | None = None
 
+
 class Edit(StrictModel):
     expected_version: int = Field(ge=1)
     knowledge: Knowledge
     note: str = Field(default="", max_length=12000)
     presentation: NodePresentation | None = None
+
 
 class ExtractionRequest(StrictModel):
     paper_kind: Literal["auto", "proof", "derivation", "experimental", "mixed"] = "auto"
@@ -152,11 +176,13 @@ class ExtractionRequest(StrictModel):
     use_tex_references: bool = True
     use_semantic_retrieval: bool = False
 
+
 class EdgeInput(StrictModel):
     source: str
     target: str
     type: Relationship
     rationale: str = Field(min_length=3, max_length=12000)
+
 
 class ManualNode(StrictModel):
     document_id: str | None = None
