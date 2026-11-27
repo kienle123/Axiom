@@ -1,16 +1,32 @@
-import {useEffect, useMemo,useRef,useState,type MouseEvent} from 'react';
-import {Background, BackgroundVariant, BaseEdge, Controls, Handle, MarkerType, MiniMap, Position, ReactFlow, useEdgesState, useInternalNode, useNodesState, type Connection, type EdgeProps, type Node,type NodeProps,type ReactFlowInstance,type Viewport} from '@xyflow/react';
-import {BookOpen, Check, ChevronDown, ChevronUp, CircleDashed, GitBranch, Link2} from 'lucide-react';
+import {useEffect, useMemo, useRef, useState, type MouseEvent} from 'react';
+import {Background, BackgroundVariant, BaseEdge, Controls, Handle, MarkerType, MiniMap, Position, ReactFlow, useEdgesState, useInternalNode, useNodesState, type Connection, type EdgeProps, type Node, type NodeProps, type ReactFlowInstance, type Viewport} from '@xyflow/react';
+import {BookOpen, Check, ChevronDown, ChevronUp, CircleDashed, GitBranch, Link2, Plus, Trash2} from 'lucide-react';
 import type {Graph, GraphEdge, GraphNode} from './types';
 import {humanize} from './types';
 import {CitedText} from './Citations';
-import {compactNodeName,nodeName,nodeSummary} from './graphPresentation';
-import {dependency,flowLabel} from './graphNavigation';
-import {COMPACT_ROW,MARKER_DIAMETER,compactEdgePath,compactPositions} from './compactGraph';
+import {compactNodeName, nodeName, nodeSummary} from './graphPresentation';
+import {dependency, flowLabel, type GraphMode} from './graphNavigation';
+import {COMPACT_ROW, MARKER_DIAMETER, compactEdgePath, compactPositions} from './compactGraph';
 
 type CanvasMemory={positions?:Record<string,{x:number;y:number}>;viewport?:Viewport};
 type Presentation='compact'|'expanded'|'mixed';
 export type GraphViewMemory=Partial<Record<Presentation,CanvasMemory>>;
+
+export type GraphDockProps = {
+  graphMode: GraphMode;
+  canTrace: boolean;
+  viewCount: number;
+  showAll: boolean;
+  canAddLink: boolean;
+  onOverview: () => void;
+  onAll: () => void;
+  onTrace: (direction: 'prerequisites' | 'consequences' | 'neighborhood') => void;
+  onCollapseAll: (collapsed: boolean) => void;
+  onAddNode: () => void;
+  onAddLink: () => void;
+  onDeleted: () => void;
+  onToggleShowAll: () => void;
+};
 
 function ConnectionHandles() {
   return <><Handle type="target" id="forward-in" position={Position.Left}/>
@@ -50,7 +66,7 @@ function CompactEdge({id,source,target,data,markerEnd,style,label,labelStyle,lab
 }
 const edgeTypes={compact:CompactEdge};
 
-type GraphProps={contextGraph:Graph;onToggle:(node:GraphNode)=>void;busy:boolean;onSelectEdge:(edge:GraphEdge)=>void;graph: Graph; selected: string | null; onSelect: (node: GraphNode) => void; onConnect: (connection: Connection) => void};
+type GraphProps={contextGraph:Graph;onToggle:(node:GraphNode)=>void;busy:boolean;onSelectEdge:(edge:GraphEdge)=>void;graph: Graph; selected: string | null; onSelect: (node: GraphNode) => void; onConnect: (connection: Connection) => void; dock?: GraphDockProps};
 
 export default function KnowledgeGraph({memory,...props}:GraphProps&{memory:GraphViewMemory}){
   const scientific=props.graph.nodes.filter(node=>node.type!=='source');
@@ -60,11 +76,27 @@ export default function KnowledgeGraph({memory,...props}:GraphProps&{memory:Grap
   return <GraphCanvas key={presentation} {...props} presentation={presentation} memory={memory[presentation]??={}}/>;
 }
 
-function GraphCanvas({graph,contextGraph,selected,onSelect,onConnect,onSelectEdge,onToggle,busy,memory,presentation}:GraphProps&{memory:CanvasMemory;presentation:Presentation}) {
+function GraphCanvas({graph,contextGraph,selected,onSelect,onConnect,onSelectEdge,onToggle,busy,memory,presentation,dock}:GraphProps&{memory:CanvasMemory;presentation:Presentation}) {
   const [instance,setInstance]=useState<Pick<ReactFlowInstance,'fitView'|'setViewport'>|null>(null);
+  const [hoveredId,setHoveredId]=useState<string|null>(null);
   const lastSelected=useRef(selected);
   const container=useRef<HTMLDivElement>(null);
   const currentSelection=useRef(selected);currentSelection.current=selected;
+
+  const hoverNeighborhood = useMemo(() => {
+    if (!hoveredId) return null;
+    const nodes = new Set<string>([hoveredId]);
+    const edges = new Set<string>();
+    for (const edge of graph.edges) {
+      if (edge.source === hoveredId || edge.target === hoveredId) {
+        edges.add(edge.id);
+        nodes.add(edge.source);
+        nodes.add(edge.target);
+      }
+    }
+    return { nodes, edges };
+  }, [hoveredId, graph.edges]);
+
   const baseNodes = useMemo(() => {
     const scientific=graph.edges.filter(e=>e.type!=='reported_in');
     const prerequisites=new Map<string,Set<string>>();
@@ -90,23 +122,28 @@ function GraphCanvas({graph,contextGraph,selected,onSelect,onConnect,onSelectEdg
       const compact=presentation==='compact'||(n.type!=='source'&&!!n.collapsed);
       const y=rows.get(column)??0;rows.set(column,y+(compact?COMPACT_ROW:310));
       const label=nodeName(n,contextGraph);
+      const dimmed=hoverNeighborhood&&!hoverNeighborhood.nodes.has(n.id);
       return {id:n.id,type:'knowledge',ariaLabel:label,data:{item:n,label,toggle:onToggle,busy,compact},
+        style:dimmed?{opacity:0.35}:undefined,
         selected:n.id===selected,position:memory.positions?.[n.id]??positions?.get(n.id)??{x:column*350,y}};
     });
-  }, [graph.nodes,graph.edges,contextGraph,onToggle,busy,memory,presentation]);
+  }, [graph.nodes,graph.edges,contextGraph,onToggle,busy,memory,presentation,hoverNeighborhood,selected]);
   const baseEdges = useMemo(() => graph.edges.map((e,index) => {
     const relation=dependency(e);
     const compact=presentation==='compact';
     const color=compact?(e.type==='contradicts'?'#98604d':'#547469'):'#9aafa8';
-    const incident=selected===e.source||selected===e.target;
+    const hoverActive=hoverNeighborhood?.edges.has(e.id);
+    const hoverDim=hoverNeighborhood&&!hoverActive;
+    const incident=hoverActive||selected===e.source||selected===e.target;
+    const baseOpacity=e.type==='reported_in' ? .4 : compact&&selected&&!incident ? .55 : 1;
     return {...e,source:relation?.input??e.source,target:relation?.result??e.target,sourceHandle:'forward-out',targetHandle:'forward-in',
       label:flowLabel(e),ariaLabel:flowLabel(e),type:compact?'compact':'smoothstep',className:compact?'compact-graph-edge':undefined,
       data:{lane:index%5-2},interactionWidth:compact?12:20,
-      style:{stroke:e.type==='contradicts'?(compact?color:'#c16956'):color,strokeWidth:e.type==='reported_in'?1:compact&&incident?2.6:1.8,
-        opacity:e.type==='reported_in' ? .4 : compact&&selected&&!incident ? .55 : 1,strokeDasharray:e.candidate?'4 4':undefined},
-      labelStyle:{fontSize:'0.875rem',fill:compact?'#536d63':'#6f817c'},labelBgStyle:{fill:'#f8f9f6',fillOpacity:.95},
-      markerEnd:{type:MarkerType.ArrowClosed,color,width:compact?10:13,height:compact?10:13}};
-  }), [graph.edges,presentation,selected]);
+      style:{stroke:e.type==='contradicts'?(compact?color:'#c16956'):hoverActive?'#355d48':color,strokeWidth:hoverActive?2.5:e.type==='reported_in'?1:compact&&incident?2.6:1.8,
+        opacity:hoverDim?0.18:baseOpacity,strokeDasharray:e.candidate?'4 4':undefined},
+      labelStyle:{fontSize:'0.875rem',fill:compact?'#536d63':'#6f817c',opacity:hoverDim?0.2:1},labelBgStyle:{fill:'#f8f9f6',fillOpacity:.95},
+      markerEnd:{type:MarkerType.ArrowClosed,color:hoverActive?'#355d48':color,width:compact?10:13,height:compact?10:13}};
+  }), [graph.edges,presentation,selected,hoverNeighborhood]);
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>(baseNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(baseEdges);
   useEffect(() => setNodes(baseNodes), [baseNodes, setNodes]);
@@ -133,22 +170,61 @@ function GraphCanvas({graph,contextGraph,selected,onSelect,onConnect,onSelectEdg
     const element=container.current;
     if(!element||!instance)return;
     let width=element.clientWidth,height=element.clientHeight;
+    let raf=0;
     const observer=new ResizeObserver(()=>{
       if(width===element.clientWidth&&height===element.clientHeight)return;
       width=element.clientWidth;height=element.clientHeight;
-      const id=currentSelection.current;
-      if(presentation==='compact'&&!id)frameRef.current(instance);
-      else void instance.fitView({...(id?{nodes:[{id}]}:{}),minZoom:id?.8:.6,maxZoom:1});
+      cancelAnimationFrame(raf);
+      raf=requestAnimationFrame(()=>{
+        const id=currentSelection.current;
+        if(presentation==='compact'&&!id)frameRef.current(instance);
+        else void instance.fitView({...(id?{nodes:[{id}]}:{}),minZoom:id?.8:.6,maxZoom:1});
+      });
     });
-    observer.observe(element);return()=>observer.disconnect();
+    observer.observe(element);return()=>{cancelAnimationFrame(raf);observer.disconnect();};
   },[instance,presentation]);
   return <div className="paper-graph-canvas" ref={container}><ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange}
-    onNodeClick={(_, n) => onSelect(n.data.item as GraphNode)} onEdgeClick={(_,e)=>{const edge=graph.edges.find(edge=>edge.id===e.id);if(edge)onSelectEdge(edge);}} onConnect={onConnect}
+    onNodeClick={(_, n) => onSelect(n.data.item as GraphNode)}
+    onNodeMouseEnter={(_, n) => setHoveredId(n.id)}
+    onNodeMouseLeave={() => setHoveredId(null)}
+    onEdgeClick={(_,e)=>{const edge=graph.edges.find(edge=>edge.id===e.id);if(edge)onSelectEdge(edge);}} onConnect={onConnect}
     onInit={flow=>{setInstance(flow);if(memory.viewport)void flow.setViewport(memory.viewport);else if(selected)requestAnimationFrame(()=>void flow.fitView({nodes:[{id:selected}],minZoom:.8,maxZoom:1}));else if(presentation==='compact')frameCompact(flow);}}
     onMoveEnd={(_,viewport)=>{memory.viewport=viewport;}} onNodeDragStop={(_,node)=>{memory.positions={...memory.positions,[node.id]:node.position};}}
     deleteKeyCode={null} defaultViewport={memory.viewport} fitView={!memory.viewport&&presentation!=='compact'} fitViewOptions={{padding: 0.18, minZoom:presentation==='compact'?.25:.6,maxZoom: 1}}
     minZoom={0.25} maxZoom={1.6} proOptions={{hideAttribution: true}}>
     <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#d4dcd5"/>
     <Controls showInteractive={false}/><MiniMap pannable zoomable nodeBorderRadius={presentation==='compact'?MARKER_DIAMETER/2:5} nodeColor={n => n.id === selected ? '#467566' : '#cfdbd5'} maskColor="rgba(247,249,246,.7)"/>
-  </ReactFlow></div>;
+  </ReactFlow>
+  {dock && (
+    <div className="canvas-dock" role="toolbar" aria-label="Graph canvas controls">
+      <div className="dock-group" role="group" aria-label="Graph scope">
+        <button type="button" className={dock.graphMode==='overview'?'active':''} onClick={dock.onOverview}>Overview</button>
+        <button type="button" className={dock.graphMode==='all'?'active':''} onClick={dock.onAll}>All</button>
+        {dock.canTrace && <>
+          <button type="button" className={dock.graphMode==='prerequisites'?'active':''} onClick={()=>dock.onTrace('prerequisites')}>Prereqs</button>
+          <button type="button" className={dock.graphMode==='consequences'?'active':''} onClick={()=>dock.onTrace('consequences')}>Conseq</button>
+          <button type="button" className={dock.graphMode==='neighborhood'?'active':''} onClick={()=>dock.onTrace('neighborhood')}>Neighbors</button>
+        </>}
+      </div>
+      <span className="dock-divider" aria-hidden="true"/>
+      <div className="dock-group" role="group" aria-label="Card density">
+        <button type="button" className={presentation==='expanded'?'active':''} disabled={busy} onClick={()=>dock.onCollapseAll(false)}>Cards</button>
+        <button type="button" className={presentation==='compact'?'active':''} disabled={busy} onClick={()=>dock.onCollapseAll(true)}>Compact</button>
+        {presentation==='mixed' && <span className="dock-mixed-badge" title="Some cards collapsed individually">Mixed</span>}
+      </div>
+      <span className="dock-divider" aria-hidden="true"/>
+      <div className="dock-group" role="group" aria-label="Graph edits">
+        <button type="button" disabled={busy} onClick={dock.onAddNode}><Plus size={13}/>Node</button>
+        <button type="button" disabled={busy||!dock.canAddLink} onClick={dock.onAddLink}><Link2 size={13}/>Link</button>
+        <button type="button" onClick={dock.onDeleted}><Trash2 size={13}/>Deleted</button>
+      </div>
+      {dock.graphMode==='all' && dock.viewCount>100 && <>
+        <span className="dock-divider" aria-hidden="true"/>
+        <button type="button" className="dock-extra-btn" onClick={dock.onToggleShowAll}>
+          {dock.showAll ? 'First 100' : `Show all ${dock.viewCount}`}
+        </button>
+      </>}
+    </div>
+  )}
+  </div>;
 }

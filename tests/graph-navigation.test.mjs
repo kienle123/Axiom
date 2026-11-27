@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import ts from 'typescript';
 const compiled=ts.transpileModule(await readFile(new URL('../frontend/src/graphNavigation.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText;
-const {dependency,flowLabel,traceIds,connectionGroups,overviewIds,sourceOrder,outlineGroups,graphForRun}=await import('data:text/javascript;base64,'+Buffer.from(compiled).toString('base64'));
+const {dependency,flowLabel,traceIds,connectionGroups,overviewIds,sourceOrder,outlineGroups,graphForRun,updateTrail,matchesNodeQuery}=await import('data:text/javascript;base64,'+Buffer.from(compiled).toString('base64'));
 const node=(id,type='claim',anchors=[])=>({id,type,anchors});
 const edge=(source,target,type,extra={})=>({id:source+'-'+target+'-'+type,source,target,type,...extra});
 const g={nodes:[node('a','assumption'),node('l','lemma'),node('p','proof'),node('t','theorem'),node('c','corollary'),node('e','experiment'),node('q','claim'),node('s','source')],edges:[edge('l','a','requires'),edge('p','l','requires'),edge('t','p','proved_by'),edge('c','t','derived_from'),edge('e','t','supports',{candidate:true}),edge('t','q','contradicts'),edge('q','a','equivalent_to'),edge('t','s','reported_in',{structural:true})]};
@@ -55,4 +55,23 @@ test('outline covers every scientific type once and orders anchors by source loc
  const types=outlineGroups.flatMap(g=>g.types);assert.equal(new Set(types).size,16);assert.equal(types.length,16);assert.equal(types.includes('source'),false);
  const nodes=[node('manual'),node('late','claim',[{passage_id:'p2'}]),node('early','lemma',[{passage_id:'p1'}])];
  assert.deepEqual(sourceOrder(nodes,[{id:'p1'},{id:'p2'}]).map(n=>n.id),['early','late','manual']);assert.equal(nodes[0].id,'manual');
+});
+test('breadcrumb trail keeps overview root, truncates on revisit, and caps history',()=>{
+ let trail=[{id:null,label:'Paper overview'}];
+ trail=updateTrail(trail,{id:'n1',label:'Theorem 1'},3);
+ trail=updateTrail(trail,{id:'n2',label:'Proof of Theorem 1'},3);
+ trail=updateTrail(trail,{id:'n3',label:'Lemma 1'},3);
+ assert.deepEqual(trail.map(i=>i.id),[null,'n1','n2','n3']);
+ trail=updateTrail(trail,{id:'n4',label:'Assumption 1'},3);
+ assert.deepEqual(trail.map(i=>i.id),[null,'n2','n3','n4']);
+ trail=updateTrail(trail,{id:'n2',label:'Proof of Theorem 1'},3);
+ assert.deepEqual(trail.map(i=>i.id),[null,'n2']);
+});
+test('node query matcher checks name, statement, type, concepts, and page',()=>{
+ const item={statement:'Every stationary walk mixes rapidly.',type:'experimental_claim',concepts:['quantum walk']};
+ assert.equal(matchesNodeQuery(item,'Theorem 3.9',22,'thm'),false);
+ assert.equal(matchesNodeQuery(item,'Theorem 3.9',22,'theorem 22'),true);
+ assert.equal(matchesNodeQuery(item,'Theorem 3.9',22,'experimental claim'),true);
+ assert.equal(matchesNodeQuery(item,'Theorem 3.9',22,'p.22'),true);
+ assert.equal(matchesNodeQuery(item,'Theorem 3.9',22,'quantum'),true);
 });

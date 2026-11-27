@@ -65,3 +65,35 @@ export function overviewIds(graph:Graph,limit=12):Set<string> {
   for(const e of graph.edges){const d=dependency(e);if(d&&selected.has(d.result)&&ids.size<limit&&nodes.some(n=>n.id===d.input))ids.add(d.input);}
   return ids;
 }
+
+export type BreadcrumbItem = { id: string | null; label: string };
+
+export function updateTrail(
+  trail: BreadcrumbItem[],
+  next: { id: string; label: string },
+  maxNodes = 5,
+): BreadcrumbItem[] {
+  const root: BreadcrumbItem = { id: null, label: 'Paper overview' };
+  const items = trail.filter((item) => item.id !== null);
+  const existing = items.findIndex((item) => item.id === next.id);
+  if (existing >= 0) {
+    return [root, ...items.slice(0, existing), { id: next.id, label: next.label }];
+  }
+  const appended = [...items, { id: next.id, label: next.label }];
+  return [root, ...appended.slice(-maxNodes)];
+}
+
+export function matchesNodeQuery(
+  node: Pick<GraphNode, 'statement' | 'type' | 'concepts'>,
+  name: string,
+  page: number | undefined,
+  query: string,
+): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  const pageLabel = page ? `p. ${page} p.${page} page ${page}` : 'manual';
+  const haystack = [name, node.statement, node.type, node.type.replaceAll('_', ' '), ...(node.concepts ?? []), pageLabel]
+    .join(' ')
+    .toLowerCase();
+  return q.split(/\s+/).every((token) => haystack.includes(token));
+}
