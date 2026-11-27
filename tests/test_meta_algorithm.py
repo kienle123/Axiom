@@ -179,7 +179,13 @@ def test_analysis_support_endpoint(tmp_path):
     assert resp.status_code == 200
     payload = resp.json()
     assert payload["status"] in ("complete", "no_queries")
+    assert payload["cached"] is False
     assert "notice" in payload
+
+    resp_cached = client.get(f"/api/documents/{doc_id}/analysis/support")
+    assert resp_cached.status_code == 200
+    assert resp_cached.json()["cached"] is True
+    assert resp_cached.json()["suggestions"] == payload["suggestions"]
 
 
 def test_offline_benchmark_cli_metrics():

@@ -14,7 +14,7 @@ from itertools import islice
 
 from .chunking import Unit
 from .doc_graph import DocumentGraph
-from .local_nlp import ROLE_PRIORS, decompose_facets, has_guardrail_flags
+from .local_nlp import ROLE_PRIORS, decompose_facets_batch, has_guardrail_flags
 from .offline_indices import (
     build_alias_index,
     build_definition_glossary,
@@ -24,6 +24,7 @@ from .offline_indices import (
 from .semantic_model import BATCH_SIZE, DIMENSIONS, MODEL, Encoder, SemanticUnavailable
 
 _RETRIEVAL_LOCK = threading.Lock()
+SUPPORT_VERSION = "offline-meta-v2"
 MIN_SIMILARITY = 0.40
 MAX_QUERIES_PER_KIND = 24
 MATCHES_PER_QUERY = 4
@@ -289,17 +290,22 @@ class Corpus:
 
 
 def _build_bm25_index(chunks: list[dict]):
-    doc_tokens: list[list[str]] = []
+    postings: dict[str, list[tuple[int, int]]] = defaultdict(list)
+    doc_lens: list[int] = []
     df: Counter[str] = Counter()
-    for chunk in chunks:
+    for idx, chunk in enumerate(chunks):
         toks = [t for t in search_tokens(chunk["text"]) if t not in _STOP_WORDS and len(t) >= 2]
-        doc_tokens.append(toks)
-        for tok in set(toks):
+        doc_lens.append(len(toks))
+        if not toks:
+            continue
+        tf = Counter(toks)
+        for tok, count in tf.items():
             df[tok] += 1
+            postings[tok].append((idx, count))
     n_docs = max(len(chunks), 1)
     idf = {tok: math.log(1.0 + (n_docs - count + 0.5) / (count + 0.5)) for tok, count in df.items()}
-    avgdl = (sum(len(t) for t in doc_tokens) / n_docs) or 1.0
-    return doc_tokens, idf, avgdl
+    avgdl = (sum(doc_lens) / n_docs) or 1.0
+    return postings, doc_lens, idf, avgdl
 
 
 def _bm25_best_span(chunk_text: str, q_terms: set[str]) -> tuple[int, int]:
@@ -322,41 +328,40 @@ def _bm25_best_span(chunk_text: str, q_terms: set[str]) -> tuple[int, int]:
 
 def _bm25_channel(
     chunks: list[dict],
-    doc_tokens: list[list[str]],
+    chunk_passages: list[set[str]],
+    postings: dict[str, list[tuple[int, int]]],
+    doc_lens: list[int],
     idf: dict[str, float],
     avgdl: float,
     facet_text: str,
     excluded: set[str],
     self_passages: set[str],
-) -> dict[str, tuple[float, dict]]:
+) -> dict[str, tuple[float, int]]:
     q_toks = [t for t in search_tokens(facet_text) if t not in _STOP_WORDS and len(t) >= 2]
     if not q_toks:
         return {}
     q_set = set(q_toks)
     k1, b = 1.5, 0.75
-    best_by_unit: dict[str, tuple[float, dict]] = {}
-
-    for chunk, toks in zip(chunks, doc_tokens, strict=True):
-        unit_id = chunk["unit_id"]
-        if unit_id in excluded or self_passages.intersection(a["passage_id"] for a in chunk["anchors"]):
+    chunk_scores: dict[int, float] = defaultdict(float)
+    base_norm = 1.0 - b
+    for term in q_set:
+        plist = postings.get(term)
+        if not plist:
             continue
-        if not toks:
-            continue
-        tf = Counter(toks)
-        dl = len(toks)
-        score = 0.0
-        for term in q_set:
-            f = tf.get(term, 0)
-            if not f:
-                continue
-            term_idf = idf.get(term, 0.5)
-            score += term_idf * (f * (k1 + 1.0)) / (f + k1 * (1.0 - b + b * dl / avgdl))
+        term_idf = idf.get(term, 0.5)
+        for chunk_idx, f in plist:
+            dl = doc_lens[chunk_idx]
+            chunk_scores[chunk_idx] += term_idf * (f * (k1 + 1.0)) / (f + k1 * (base_norm + b * dl / avgdl))
+    best_by_unit: dict[str, tuple[float, int]] = {}
+    for chunk_idx, score in chunk_scores.items():
         if score <= 0:
             continue
-        start, end = _bm25_best_span(chunk["text"], q_set)
+        unit_id = chunks[chunk_idx]["unit_id"]
+        if unit_id in excluded or (self_passages and not self_passages.isdisjoint(chunk_passages[chunk_idx])):
+            continue
         prev = best_by_unit.get(unit_id)
         if prev is None or score > prev[0]:
-            best_by_unit[unit_id] = (score, {"chunk": chunk, "start": start, "end": end})
+            best_by_unit[unit_id] = (score, chunk_idx)
     return best_by_unit
 
 
@@ -412,7 +417,8 @@ def _rank_meta_bundles(
             neighbors[left].add(right)
             neighbors[right].add(left)
 
-    doc_tokens, idf, avgdl = _build_bm25_index(chunks)
+    chunk_passages = [{a["passage_id"] for a in c["anchors"]} for c in chunks]
+    postings, doc_lens, idf, avgdl = _build_bm25_index(chunks)
     unit_vectors = corpus.unit_vectors if corpus else None
     doc_graph = DocumentGraph(
         analysis["units"],
@@ -429,9 +435,10 @@ def _rank_meta_bundles(
         if u.get("role") in ("section", "bibliography") or not u.get("parts")
     }
     queries = review_queries(analysis, extraction)
+    facet_batches = decompose_facets_batch([q.text for q in queries], idf=idf)
     suggestions: list[dict] = []
 
-    for query in queries:
+    for q_idx, query in enumerate(queries):
         q_unit = units_by_id.get(query.unit_id)
         excluded = {query.unit_id, *neighbors.get(query.unit_id, ()), *non_content}
         if q_unit and q_unit.get("goal_unit_id"):
@@ -441,11 +448,14 @@ def _rank_meta_bundles(
             if any(part["passage_id"] in self_passages for part in udata.get("parts") or ()):
                 excluded.add(uid_item)
 
-        facets = decompose_facets(query.text, idf=idf)
+        facets = facet_batches[q_idx]
         if not facets:
             facets = [
                 {"kind": "claim", "text": query.text, "weight": 1.0, "tokens": search_tokens(query.text)}
             ]
+        all_q_terms = {
+            t for facet in facets for t in facet.get("tokens", ()) if t not in _STOP_WORDS and len(t) >= 2
+        } or {t for t in search_tokens(query.text) if t not in _STOP_WORDS and len(t) >= 2}
 
         # Track Stage 2 RRF scores per (facet_idx, unit_id), contributing channels, and best span.
         facet_cov: dict[int, dict[str, float]] = {}
@@ -453,6 +463,7 @@ def _rank_meta_bundles(
         unit_channels: dict[str, set[str]] = defaultdict(set)
         unit_best_facet: dict[str, tuple[float, str]] = {}
         unit_best_span: dict[str, tuple[float, dict]] = {}
+        unit_bm25_chunk: dict[str, int] = {}
         unit_det_score: dict[str, float] = {}
         unit_minilm_score: dict[str, float] = {}
 
@@ -461,7 +472,9 @@ def _rank_meta_bundles(
             f_text = facet["text"]
             priors = ROLE_PRIORS.get(f_kind, {})
 
-            bm25_hits = _bm25_channel(chunks, doc_tokens, idf, avgdl, f_text, excluded, self_passages)
+            bm25_hits = _bm25_channel(
+                chunks, chunk_passages, postings, doc_lens, idf, avgdl, f_text, excluded, self_passages
+            )
             det_hits = lookup_deterministic_matches(f_text, f_kind, alias_index, glossary, excluded)
             minilm_hits = corpus.score_text(f_text, excluded, self_passages) if corpus else {}
 
@@ -493,10 +506,8 @@ def _rank_meta_bundles(
                 if uid_item in rank_map_a:
                     rrf += weights[0] / (RRF_K + rank_map_a[uid_item])
                     unit_channels[uid_item].add("bm25")
-                    _, meta = bm25_hits[uid_item]
-                    prev_span = unit_best_span.get(uid_item)
-                    if prev_span is None:
-                        unit_best_span[uid_item] = (1.0, meta)
+                    _, chunk_idx = bm25_hits[uid_item]
+                    unit_bm25_chunk.setdefault(uid_item, chunk_idx)
                 if uid_item in rank_map_b:
                     cos_score, meta = minilm_hits[uid_item]
                     unit_minilm_score[uid_item] = max(unit_minilm_score.get(uid_item, 0.0), cos_score)
@@ -548,12 +559,18 @@ def _rank_meta_bundles(
             udata = units_by_id[uid_item]
             span_meta = unit_best_span.get(uid_item)
             if span_meta is None:
-                chunk = chunks_by_unit[uid_item][0]
-                span_text = chunk["text"]
-                unit_best_span[uid_item] = (0.0, {"chunk": chunk, "start": 0, "end": len(span_text)})
-            else:
-                _, meta = span_meta
-                span_text = meta["chunk"]["text"][meta["start"] : meta["end"]] or meta["chunk"]["text"]
+                if uid_item in unit_bm25_chunk:
+                    chunk = chunks[unit_bm25_chunk[uid_item]]
+                    start, end = _bm25_best_span(chunk["text"], all_q_terms)
+                    unit_best_span[uid_item] = (1.0, {"chunk": chunk, "start": start, "end": end})
+                    span_meta = unit_best_span[uid_item]
+                else:
+                    chunk = chunks_by_unit[uid_item][0]
+                    span_text = chunk["text"]
+                    unit_best_span[uid_item] = (0.0, {"chunk": chunk, "start": 0, "end": len(span_text)})
+                    span_meta = unit_best_span[uid_item]
+            _, meta = span_meta
+            span_text = meta["chunk"]["text"][meta["start"] : meta["end"]] or meta["chunk"]["text"]
 
             flags = has_guardrail_flags(span_text)
             has_det = uid_item in unit_det_score
@@ -675,12 +692,12 @@ def offline_support_evidence(analysis, extraction):
     """Run CPU-only scattered-support meta-algorithm (Stages 0-5, no neural download required)."""
     queries = review_queries(analysis, extraction)
     if not queries:
-        return {"status": "no_queries", "model": "offline-meta-v1", "suggestions": []}
+        return {"status": "no_queries", "model": SUPPORT_VERSION, "suggestions": []}
     started = time.perf_counter()
     suggestions = _rank_meta_bundles(analysis, extraction, corpus=None)
     return {
         "status": "complete",
-        "model": "offline-meta-v1",
+        "model": SUPPORT_VERSION,
         "seconds": round(time.perf_counter() - started, 3),
         "queries": len(queries),
         "suggestions": suggestions,

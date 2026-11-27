@@ -6,16 +6,25 @@ from dataclasses import asdict, dataclass, field
 
 from .models import Anchor
 
-CHUNK_VERSION = "structural-chunks-v5"
+CHUNK_VERSION = "structural-chunks-v6"
 LABEL = r"(?:\d+(?:\.\d+)*[a-z]?|[A-Z]\d+(?:\.\d+)*[a-z]?|[A-Z](?:\.\d+)*)"
+_RESULT_KIND = r"Theorems?|Lemmas?|Propositions?|Corollar(?:y|ies)|Claims?"
 MATH = {"theorem", "lemma", "proposition", "corollary", "claim"}
 # Definitions require a source heading boundary, never just an inline citation.
 HEADING = re.compile(
-    r"(?:^|(?<=[.!?])\s+)(?P<role>Theorem|Lemma|Proposition|Corollary|Claim|Conjecture|Definition|Assumption|Proof|Derivation|Experiment|Equation)\b(?:\s+(?:of|for)\s+(?P<goal_kind>Theorem|Lemma|Proposition|Corollary|Claim)\s*)?(?:\s*\(?(?P<label>"
-    + LABEL
-    + r")\)?)?",
+    r"(?:^|(?<=[.!?])\s+)(?P<role>Theorem|Lemma|Proposition|Corollary|Claim|Conjecture|Definition|Assumption|Proof|Derivation|Experiment|Equation)\b"
+    rf"(?:\s+(?:of|for)\s+(?P<goal_kind>{_RESULT_KIND})\s*)?"
+    r"(?:\s*\(?(?P<label>" + LABEL + r")\)?)?"
+    rf"(?(goal_kind)(?P<extra_labels>(?:\s*(?:,|and|&)\s*(?:(?:{_RESULT_KIND})\s+)?\(?" + LABEL + r"\)?)*))",
     re.M,
 )
+
+
+def _normalize_result_kind(kind: str) -> str:
+    lowered = kind.lower()
+    return "corollary" if lowered == "corollaries" else lowered.rstrip("s")
+
+
 SECTION = re.compile(
     r"^(?:(?P<appendix>Appendix)\s+(?=[A-Z]\b))?(?P<number>\d+(?:\.\d+)*|[A-Z](?:\.\d+)*)"
     r"(?(appendix):?\s+|\.?\s+)(?P<title>[A-Z][A-Za-z][^=≤≥]{3,95})(?<![.!?;])$"
@@ -37,6 +46,7 @@ class Unit:
     goal_kind: str | None = None
     incomplete: bool = False
     goal_unit_id: str | None = None
+    extra_goals: list = field(default_factory=list)
 
     @property
     def text(self):
@@ -79,10 +89,12 @@ def structural_units(passages):
             units.append(current)
         current = None
 
-    def begin(role, label="", goal=None, goal_kind=None):
+    def begin(role, label="", goal=None, goal_kind=None, extra_goals=None):
         nonlocal current
         flush()
-        current = Unit("", role, label, section, scope, goal=goal, goal_kind=goal_kind)
+        current = Unit(
+            "", role, label, section, scope, goal=goal, goal_kind=goal_kind, extra_goals=extra_goals or []
+        )
         return current
 
     def append(p, start, end):
@@ -182,7 +194,14 @@ def structural_units(passages):
             role = m["role"].lower()
             label = m["label"] or ""
             goal = label if m["goal_kind"] else None
-            goal_kind = m["goal_kind"].lower() if m["goal_kind"] else None
+            goal_kind = _normalize_result_kind(m["goal_kind"]) if m["goal_kind"] else None
+            extra_goals = []
+            if role == "proof" and goal_kind and m["extra_labels"]:
+                for em in re.finditer(
+                    rf"(?:(?P<kind>{_RESULT_KIND})\s+)?\(?(?P<label>{LABEL})\)?", m["extra_labels"], re.I
+                ):
+                    extra_kind = _normalize_result_kind(em["kind"]) if em["kind"] else goal_kind
+                    extra_goals.append([extra_kind, em["label"]])
             adjacent = (
                 current
                 if role == "proof" and not m["goal_kind"] and current and current.role in MATH
@@ -191,7 +210,7 @@ def structural_units(passages):
             if adjacent:
                 goal = adjacent.label
                 goal_kind = adjacent.role
-            unit = begin(role, "" if role == "proof" else label, goal, goal_kind)
+            unit = begin(role, "" if role == "proof" else label, goal, goal_kind, extra_goals)
             if adjacent and p["page"] - adjacent.page <= 1:
                 adjacent_goals.append((unit, adjacent))
             cursor = m.start()

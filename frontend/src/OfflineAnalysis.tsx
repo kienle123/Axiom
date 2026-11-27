@@ -42,11 +42,13 @@ type Hit = {
 export default function OfflineAnalysis({
   documentId,
   onSource,
+  onProposeLink,
   onChanged,
   semantic,
 }: {
   documentId: string;
   onSource: (id: string) => void;
+  onProposeLink?: (sourcePassageId: string, targetPassageId: string) => void;
   onChanged?: () => Promise<unknown>;
   semantic?: SemanticReport;
 }) {
@@ -147,6 +149,7 @@ export default function OfflineAnalysis({
         }
         defaultOpen={true}
         onSource={onSource}
+        onProposeLink={onProposeLink}
       />
       <SourceMath documentId={documentId} onChanged={onChanged} />
       {error && (

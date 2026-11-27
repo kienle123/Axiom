@@ -678,6 +678,26 @@ export default function App() {
     setModal('edge');
   }
 
+  function proposeLinkFromPassages(sourcePassageId: string, targetPassageId: string) {
+    const findNodeForPassage = (passageId: string) =>
+      paperNodes.find((n) => n.type !== 'source' && n.anchors.some((a) => a.passage_id === passageId)) ??
+      null;
+    const sourceNode = findNodeForPassage(sourcePassageId);
+    const targetNode = findNodeForPassage(targetPassageId);
+    if (sourceNode && targetNode && sourceNode.id !== targetNode.id) {
+      setEditedEdge(null);
+      setEdgeDraft({ source: sourceNode.id, target: targetNode.id });
+      setModal('edge');
+      return;
+    }
+    openSource(targetPassageId);
+    setNotice(
+      sourceNode && targetNode
+        ? 'Both passages resolve to the same node; inspect the source passage to confirm.'
+        : 'Both passages need graph nodes before linking; opened the matched passage in Source.',
+    );
+  }
+
   function openExtractModal() {
     setConsent(false);
     setModal('extract');
@@ -1306,6 +1326,7 @@ export default function App() {
                           key={paper.id}
                           documentId={paper.id}
                           onSource={openSource}
+                          onProposeLink={proposeLinkFromPassages}
                           semantic={activeRun?.config.semantic}
                         />
                       ) : view === 'reader' && paper ? (
@@ -1333,6 +1354,7 @@ export default function App() {
                           busy={!!busy}
                           onSelectNode={setSelectedId}
                           onSource={openSource}
+                          onProposeLink={proposeLinkFromPassages}
                           onReviewEdge={reviewRelationship}
                           onShowMoreNodes={() => setReviewLimit((n) => n + 40)}
                           onShowMoreEdges={() => setEdgeReviewLimit((n) => n + 40)}

@@ -4,7 +4,7 @@ import re
 from collections import defaultdict
 from itertools import permutations
 
-from .chunking import LABEL, MATH, SECTION
+from .chunking import LABEL, MATH, QED, SECTION
 from .models import Anchor
 
 _RESULT = rf"(?:theorem|lemma|proposition|corollary|claim)\s+{LABEL}"
@@ -40,6 +40,35 @@ _CALCULATION_POINTER = re.compile(
 )
 _TOPIC = re.compile(rf"^{_RESULT}\s*\([^()]*?\bfor\s+([\w-]+(?:\s+[\w-]+){{0,5}})\)\.", re.I)
 _CASE_START = re.compile(r"^(?:[•●]|\(\d+\)|\d+[.)])\s+")
+_HEADER_PAREN = re.compile(rf"^{_RESULT}\s*\((?P<paren>[^()]{{4,350}})\)", re.I)
+_FORMALIZATION_CUE = re.compile(
+    r"\b(?:formalized|stated\s+formally|formally\s+stated|restated|proved|proven|established)\s+in\s+(?P<targets>[^;)]+)",
+    re.I,
+)
+_DIRECT_IMPLICATION = re.compile(
+    rf"(?:^|(?<=[.!?])\s+)(?:(?:We\s+note\s+that|Note\s+that|Observe\s+that|In\s+particular,)\s+)?"
+    rf"(?P<input>{_RESULT_GROUP}|{_RESULT_LIST})\s+"
+    r"(?:(?:immediately|directly|also|straightforwardly|readily)\s+){0,2}"
+    r"(?:implies?|proves?|establishes?|yields?)\s+"
+    rf"(?:the\s+[^.;]{{1,90}}?\b(?:of|in)\s+)?(?P<output>{_RESULT_GROUP}|{_RESULT_LIST})(?=\s|[.,;:)]|$)",
+    re.I,
+)
+_ANAPHORIC_IMPLICATION = re.compile(
+    r"^(?:It|This)\s+(?:(?:also|immediately|directly|straightforwardly|readily)\s+){1,2}"
+    r"(?:proves?|implies?|establishes?|yields?)\s+"
+    rf"(?:the\s+[^.;]{{1,90}}?\b(?:of|in)\s+)?(?P<output>{_RESULT_GROUP}|{_RESULT_LIST})(?=\s|[.,;:)]|$)",
+    re.I,
+)
+_TOGETHER_COMPOSITION = re.compile(
+    rf"^Together\s+with\s+(?:the\s+[^,]{{1,70}}?\s+)?(?P<input>{_RESULT_GROUP}|{_RESULT_LIST}),\s*"
+    r"(?:this|these)\s+(?:(?:immediately|directly)\s+)?(?:proves?|implies?|establishes?|completes?\s+the\s+proof\s+of)\s+"
+    rf"(?:(?:the|our|this|a|an)\s+[^.;]{{0,110}}?\s+)?\(?(?P<output>{_RESULT_GROUP}|{_RESULT_LIST})\)?(?=\s|[.,;:)]|$)",
+    re.I,
+)
+_COMPLETES_PROOF = re.compile(
+    rf"\b(?:This|Which)\s+(?:completes|concludes|finishes)\s+the\s+proof\s+of\s+(?P<done>{_RESULT_LIST})(?=\s|[.,;:)]|$)",
+    re.I,
+)
 
 
 def statement_parts(unit):
@@ -222,3 +251,129 @@ def calculation_cases(unit):
         for part in unit.parts[1:16]
         if _CASE_START.match(part["quote"])
     ]
+
+
+def formalizations(units):
+    """Find parenthetical formalization/restatement pointers in result headings."""
+    guard = re.compile(r"\b(?:not|never|without|except|see also|similar to|unlike)\b", re.I)
+    for unit in units:
+        if unit.role not in MATH or not unit.label:
+            continue
+        header_match = _HEADER_PAREN.match(unit.text[:400])
+        if not header_match:
+            continue
+        paren = header_match["paren"]
+        if _HEDGE.search(paren) or guard.search(paren):
+            continue
+        cue = _FORMALIZATION_CUE.search(paren)
+        if not cue:
+            continue
+        targets = cue["targets"].strip()
+        if not targets or ("[" in targets and targets.rfind("[") >= 0):
+            continue
+        anchors = unit.anchors(0, header_match.end())
+        if anchors:
+            yield unit, targets, anchors
+
+
+def implication_links(units, nlp_sentences, *, canonical=None):
+    """Find explicit prose implications, anaphoric continuations, and compositions."""
+    canonical = canonical or {}
+    guard = re.compile(r"\b(?:not|never|without|unlike|similar to|see also|analogous to)\b", re.I)
+    prev_completed = None
+    prev_completed_unit = None
+
+    for unit in units:
+        if unit.role in ("section", "bibliography"):
+            if unit.role == "bibliography":
+                prev_completed = None
+                prev_completed_unit = None
+            continue
+        if canonical.get(unit.id, unit.id) != unit.id:
+            continue
+        bounded_parts = statement_parts(unit) if unit.role == "definition" else []
+        statement_end = len(" ".join(p["quote"] for p in bounded_parts)) if bounded_parts else None
+        prev_implication = None
+        if prev_completed_unit is not None and (
+            prev_completed_unit.scope != unit.scope or unit.page - prev_completed_unit.page > 1
+        ):
+            prev_completed = None
+
+        for idx, sentence in enumerate(nlp_sentences.get(unit.id, [])):
+            if statement_end is not None and sentence["end"] > statement_end:
+                continue
+            text = sentence["text"].strip()
+            if text and QED.fullmatch(text.rstrip(" .")):
+                continue
+            if (
+                not text
+                or sentence["negated"]
+                or sentence["future"]
+                or sentence["contrast"]
+                or guard.search(text)
+            ):
+                prev_implication = None
+                prev_completed = None
+                continue
+            anchors = unit.anchors(sentence["start"], sentence["end"])
+            if not anchors:
+                prev_implication = None
+                prev_completed = None
+                continue
+
+            matched_step = False
+            if together := _TOGETHER_COMPOSITION.match(text):
+                if not _HEDGE.search(together[0]):
+                    combined_inputs = (
+                        f"{prev_completed[0]} and {together['input']}"
+                        if prev_completed
+                        else together["input"]
+                    )
+                    ev = (prev_completed[1] + anchors) if prev_completed else anchors
+                    yield (
+                        unit,
+                        combined_inputs,
+                        together["output"],
+                        ev,
+                        "Source states that combining these results proves or completes the proof of this conclusion",
+                    )
+                    prev_implication = None
+                    prev_completed = None
+                    matched_step = True
+            elif prev_implication and (anaphoric := _ANAPHORIC_IMPLICATION.match(text)):
+                if not _HEDGE.search(anaphoric[0]):
+                    prev_in, prev_anchors = prev_implication
+                    yield (
+                        unit,
+                        prev_in,
+                        anaphoric["output"],
+                        prev_anchors + anchors,
+                        "Anaphoric continuation stating the same preceding result also proves or implies this conclusion",
+                    )
+                    prev_completed = (prev_in, prev_anchors + anchors)
+                    prev_completed_unit = unit
+                    matched_step = True
+            elif direct := _DIRECT_IMPLICATION.search(text):
+                check_slice = text[max(0, direct.start() - 40) : direct.end()]
+                left = text[: direct.start()]
+                if not _HEDGE.search(check_slice) and left.rfind("[") <= left.rfind("]"):
+                    in_str = direct["input"]
+                    yield (
+                        unit,
+                        in_str,
+                        direct["output"],
+                        anchors,
+                        "Explicit source statement that the input result proves or implies the conclusion",
+                    )
+                    prev_implication = (in_str, anchors)
+                    prev_completed = (in_str, anchors)
+                    prev_completed_unit = unit
+                    matched_step = True
+
+            if not matched_step:
+                prev_implication = None
+                if (comp := _COMPLETES_PROOF.search(text)) and not _HEDGE.search(text):
+                    prev_completed = (comp["done"], anchors)
+                    prev_completed_unit = unit
+                else:
+                    prev_completed = None

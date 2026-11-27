@@ -565,3 +565,87 @@ def test_damaged_cache_file_fails_actionably_without_deleting_it(tmp_path):
     with pytest.raises(ValueError, match="disposable cache"):
         AnalysisCache(path).get_or_build("one", lambda: None)
     assert path.read_bytes() == b"not a sqlite database"
+
+
+def test_formalization_headers_connect_main_theorems_and_reject_hedges():
+    _, r, _ = result(
+        "1 Main results",
+        "Theorem 1 (Solving linear systems; formalized in Theorem F.3). A quantum speedup exists.",
+        "Theorem 7 (Oracle sketching; formalized in Theorems D.16 and D.23). Sketching reduces space.",
+        "Theorem 8 (Efficient readout; formalized in Lemma F.16 and Theorems F.13 and F.23). Readout is fast.",
+        "Theorem 10 (Speculative note; see also Theorem F.3). Contextual mention only.",
+        "Theorem 11 (Negative note; not proved in Theorem F.3). Negated mention only.",
+        "Appendix D: Sketching",
+        "Theorem D.16. Formal first sketching bound.",
+        "Theorem D.23. Formal second sketching bound.",
+        "Appendix F: Main proofs",
+        "Theorem F.3. Formal linear systems statement.",
+        "Theorem F.13. Formal readout theorem.",
+        "Lemma F.16. Formal readout lemma.",
+        "Theorem F.23. Formal projection theorem.",
+    )
+    nodes = {n.key: n for n in r.nodes}
+    derived = {
+        (
+            nodes[e.source_key].statement.split("(")[0].strip(),
+            nodes[e.target_key].statement.split(". ")[0].strip(),
+        )
+        for e in r.edges
+        if e.type == "derived_from"
+    }
+    assert ("Theorem 1", "Theorem F.3") in derived
+    assert ("Theorem 7", "Theorem D.16") in derived
+    assert ("Theorem 7", "Theorem D.23") in derived
+    assert ("Theorem 8", "Lemma F.16") in derived
+    assert ("Theorem 8", "Theorem F.13") in derived
+    assert ("Theorem 8", "Theorem F.23") in derived
+    assert not any(src in ("Theorem 10", "Theorem 11") for src, _ in derived)
+
+
+def test_implications_anaphora_and_together_with_composition():
+    _, r, _ = result(
+        "Appendix F: Detailed proofs",
+        "Theorem F.3. Formal linear systems theorem.",
+        "Theorem F.4. Formal dynamic linear systems theorem.",
+        "Theorem F.5. Quantum algorithm guarantee for linear systems.",
+        "Theorem F.21. Non-dynamic dimension reduction theorem.",
+        "Theorem F.23. Quantum algorithm guarantee for projection.",
+        "Theorem F.26. Classical hardness lower bound for dimension reduction.",
+        "Proof of Theorem F.26. By standard reduction, hardness holds. This completes the proof of Theorem F.26. ■",
+        "Together with the quantum algorithm result Theorem F.23, this proves the quantum advantage claim in non-dynamic dimension reduction (Theorem F.21).",
+        "We note that Theorem F.5 immediately implies the quantum algorithm part of Theorem F.3 by definition. It also proves the quantum algorithm part of Theorem F.4.",
+    )
+    nodes = {n.key: n for n in r.nodes}
+    derived = {
+        (nodes[e.source_key].statement.split(". ")[0], nodes[e.target_key].statement.split(". ")[0])
+        for e in r.edges
+        if e.type == "derived_from"
+    }
+    assert ("Theorem F.3", "Theorem F.5") in derived
+    assert ("Theorem F.4", "Theorem F.5") in derived
+    assert ("Theorem F.21", "Theorem F.23") in derived
+    assert ("Theorem F.21", "Theorem F.26") in derived
+
+
+def test_plural_proof_heading_and_proof_premise_cues():
+    _, r, _ = result(
+        "Appendix E: Lower bounds",
+        "Theorem E.26. First sample-space lower bound.",
+        "Theorem E.27. Second sample-space lower bound.",
+        "Lemma E.28. Distributional sample-space lower bound.",
+        "Lemma E.29. Learning XOR lemma.",
+        "Lemma E.42. Itemized helper bound.",
+        "Theorem D.23. Auxiliary sketching statement.",
+        "Proof of Theorems E.26 and E.27. We will make use of the distributional sample-space lower bound (Lemma E.28), the learning XOR lemma (Lemma E.29). The transition bound holds via Lemma E.42 and follows directly from Items 1 and 6 of Theorem D.23. In Theorem D.23, we have shown convexity. QED.",
+    )
+    nodes = {n.key: n for n in r.nodes}
+    proved_goals = {nodes[e.source_key].statement.split(". ")[0] for e in r.edges if e.type == "proved_by"}
+    assert proved_goals == {"Theorem E.26", "Theorem E.27"}
+    t26 = next(n for n in r.nodes if n.statement.startswith("Theorem E.26"))
+    proof = next(nodes[e.target_key] for e in r.edges if e.source_key == t26.key and e.type == "proved_by")
+    deps = {
+        nodes[e.target_key].statement.split(". ")[0]
+        for e in r.edges
+        if e.source_key == proof.key and e.type == "requires"
+    }
+    assert deps == {"Lemma E.28", "Lemma E.29", "Lemma E.42", "Theorem D.23"}

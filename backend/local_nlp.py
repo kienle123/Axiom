@@ -9,7 +9,7 @@ from .chunking import LABEL
 from .offline_indices import search_normalize, search_tokens
 
 MODEL = "en_core_web_sm"
-NLP_VERSION = "spacy-rules-v4"
+NLP_VERSION = "spacy-rules-v5"
 _LOCK = threading.RLock()
 _EQUATION_ABBREVIATION = re.compile(r"\b(?:eqs?|eqns?)\.$", re.I)
 _REFERENCE_NUMBER = re.compile(rf"^\(?{LABEL}\)?(?=[\s,.;:)]|$)", re.I)
@@ -26,7 +26,11 @@ _ALIAS_PHRASE = re.compile(
     r"(?:\s+(?:theorem|lemma|conjecture|inequality|bound|criterion|principle|transition))?\b"
 )
 _NEGATED_RE = re.compile(r"\b(?:not|never|without|independent of|rather than|instead of)\b", re.I)
-_FUTURE_RE = re.compile(r"\b(?:will|plan to|propose to|intend to|future experiment)\b", re.I)
+_FUTURE_RE = re.compile(
+    r"\b(?:plan to|propose to|intend to|future experiment|future work|in future|later work|left (?:for|to) future|remains? (?:for|to) future)\b"
+    r"|\bwill\s+(?:be\s+)?(?:investigated|explored|studied|tested|measured|addressed|pursued)\s+(?:in\s+)?(?:future|later|subsequent|forthcoming)\b",
+    re.I,
+)
 _CONTRAST_RE = re.compile(
     r"\b(?:unlike|similar to|similarly(?: to)?|see also|analogous to|along the same lines|along same lines|identical to)\b",
     re.I,
@@ -153,15 +157,9 @@ def has_guardrail_flags(text: str) -> dict[str, bool]:
     }
 
 
-def decompose_facets(text: str, idf: dict[str, float] | None = None) -> list[dict]:
-    """Stage 1 syntactic clause and facet decomposition for scattered-support queries."""
-    cleaned = text.strip()
-    if not cleaned:
-        return []
-    nlp, _, _ = engine()
+def _facets_from_doc(doc, cleaned: str, idf_map: dict[str, float]) -> list[dict]:
     facets: list[dict] = []
     seen_keys: set[tuple[str, str]] = set()
-    idf_map = idf or {}
 
     def add_facet(kind: str, facet_text: str, base_weight: float) -> None:
         trimmed = re.sub(r"\s+", " ", facet_text).strip(" .,:;")
@@ -174,40 +172,58 @@ def decompose_facets(text: str, idf: dict[str, float] | None = None) -> list[dic
         weight = round(base_weight * max(0.75, min(2.0, mean_idf)), 4)
         facets.append({"kind": kind, "text": trimmed, "weight": weight, "tokens": toks})
 
-    with _LOCK:
-        doc = nlp(cleaned[:3000])
-        for sent in doc.sents:
-            stext = sent.text.strip()
-            if _CONDITION_LEAD.match(stext):
-                add_facet("condition", stext, 1.35)
-                # Also inspect subordinate noun phrases inside condition clauses.
-                for chunk in sent.noun_chunks:
-                    if len(chunk.text.strip()) >= 4 and not chunk.root.is_stop:
-                        add_facet("definition", chunk.text, 1.05)
+    for sent in doc.sents:
+        stext = sent.text.strip()
+        if _CONDITION_LEAD.match(stext):
+            add_facet("condition", stext, 1.35)
+            # Also inspect subordinate noun phrases inside condition clauses.
+            for chunk in sent.noun_chunks:
+                if len(chunk.text.strip()) >= 4 and not chunk.root.is_stop:
+                    add_facet("definition", chunk.text, 1.05)
 
-        for hit in _ALIAS_PHRASE.finditer(_LEADING_HEADER.sub("", cleaned[:1500])):
-            phrase = hit.group(0).strip()
-            words = phrase.split()
-            if (len(words) >= 2 or "-" in phrase or "\u2013" in phrase) and len(phrase) >= 5:
-                add_facet("alias", phrase, 1.45)
+    for hit in _ALIAS_PHRASE.finditer(_LEADING_HEADER.sub("", cleaned[:1500])):
+        phrase = hit.group(0).strip()
+        words = phrase.split()
+        if (len(words) >= 2 or "-" in phrase or "\u2013" in phrase) and len(phrase) >= 5:
+            add_facet("alias", phrase, 1.45)
 
-        noun_scores: list[tuple[float, str]] = []
-        for chunk in doc.noun_chunks:
-            ctext = _LEADING_HEADER.sub("", chunk.text).strip()
-            if len(ctext) < 4 or chunk.root.is_stop:
-                continue
-            toks = [t for t in search_tokens(ctext) if len(t) >= 2]
-            if not toks:
-                continue
-            score = sum(idf_map.get(t, 1.0) for t in toks) / len(toks)
-            noun_scores.append((score, ctext))
-        noun_scores.sort(key=lambda item: (-item[0], item[1]))
-        for _, phrase in noun_scores[:4]:
-            add_facet("definition", phrase, 1.0)
+    noun_scores: list[tuple[float, str]] = []
+    for chunk in doc.noun_chunks:
+        ctext = _LEADING_HEADER.sub("", chunk.text).strip()
+        if len(ctext) < 4 or chunk.root.is_stop:
+            continue
+        toks = [t for t in search_tokens(ctext) if len(t) >= 2]
+        if not toks:
+            continue
+        score = sum(idf_map.get(t, 1.0) for t in toks) / len(toks)
+        noun_scores.append((score, ctext))
+    noun_scores.sort(key=lambda item: (-item[0], item[1]))
+    for _, phrase in noun_scores[:4]:
+        add_facet("definition", phrase, 1.0)
 
     core = _LEADING_HEADER.sub("", cleaned).strip()
     add_facet("claim", core if len(core) >= 8 else cleaned, 1.1)
     return facets
+
+
+def decompose_facets_batch(texts: list[str], idf: dict[str, float] | None = None) -> list[list[dict]]:
+    """Batch Stage 1 syntactic facet decomposition via a single spaCy nlp.pipe pass."""
+    results: list[list[dict]] = [[] for _ in texts]
+    non_empty = [(idx, t.strip()) for idx, t in enumerate(texts) if t and t.strip()]
+    if not non_empty:
+        return results
+    nlp, _, _ = engine()
+    idf_map = idf or {}
+    with _LOCK:
+        docs = nlp.pipe([cleaned[:3000] for _, cleaned in non_empty], batch_size=24, n_process=1)
+        for (idx, cleaned), doc in zip(non_empty, docs, strict=True):
+            results[idx] = _facets_from_doc(doc, cleaned, idf_map)
+    return results
+
+
+def decompose_facets(text: str, idf: dict[str, float] | None = None) -> list[dict]:
+    """Stage 1 syntactic clause and facet decomposition for scattered-support queries."""
+    return decompose_facets_batch([text], idf=idf)[0]
 
 
 def sentences(texts):

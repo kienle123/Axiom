@@ -17,6 +17,7 @@ type ReviewInboxProps = {
   busy: boolean;
   onSelectNode: (id: string) => void;
   onSource: (passageId: string) => void;
+  onProposeLink?: (sourcePassageId: string, targetPassageId: string) => void;
   onReviewEdge: (edge: GraphEdge, action: 'accept' | 'reject') => Promise<void>;
   onShowMoreNodes: () => void;
   onShowMoreEdges: () => void;
@@ -34,6 +35,7 @@ export default function ReviewInbox({
   busy,
   onSelectNode,
   onSource,
+  onProposeLink,
   onReviewEdge,
   onShowMoreNodes,
   onShowMoreEdges,
@@ -48,7 +50,7 @@ export default function ReviewInbox({
         <span className="badge claim">No automatic promotion</span>
       </div>
       <p className="subtle">Cards show excerpts. Select a claim for its full statement and equations.</p>
-      <SemanticEvidence report={semantic} onSource={onSource} />
+      <SemanticEvidence report={semantic} onSource={onSource} onProposeLink={onProposeLink} />
       {reviewNodes.length ? (
         reviewNodes.slice(0, reviewLimit).map((n) => (
           <article

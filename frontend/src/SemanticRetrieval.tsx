@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowUpRight, Download } from 'lucide-react';
+import { ArrowUpRight, Download, Link2 } from 'lucide-react';
 import { api } from './api';
 import { humanize, type SemanticReport } from './types';
 
@@ -91,11 +91,13 @@ export function SemanticSetup({
 export function SemanticEvidence({
   report,
   onSource,
+  onProposeLink,
   title = 'Semantic source candidates',
   defaultOpen = false,
 }: {
   report?: SemanticReport;
   onSource: (id: string) => void;
+  onProposeLink?: (sourcePassageId: string, targetPassageId: string) => void;
   title?: string;
   defaultOpen?: boolean;
 }) {
@@ -112,7 +114,7 @@ export function SemanticEvidence({
         <p>
           {report.status === 'no_queries'
             ? 'No isolated nodes or unresolved reference cues were available to search.'
-            : report.model === 'offline-meta-v1'
+            : report.model?.startsWith('offline-meta')
               ? 'No scattered-support candidates exceeded the relevance cutoff.'
               : 'MiniLM found no passages above the relevance cutoff.'}
         </p>
@@ -160,6 +162,16 @@ export function SemanticEvidence({
                       </button>
                     </div>
                   ))}
+                  {onProposeLink && suggestion.anchors[0]?.passage_id && match.anchors[0]?.passage_id && (
+                    <button
+                      className="text-button"
+                      onClick={() =>
+                        onProposeLink(suggestion.anchors[0].passage_id, match.anchors[0].passage_id)
+                      }
+                    >
+                      <Link2 size={13} /> Link in graph
+                    </button>
+                  )}
                 </div>
               ))}
             </article>

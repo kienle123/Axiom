@@ -8,9 +8,10 @@ describe('SemanticEvidence', () => {
   it('renders facet, channels, bridge path, cycle warning, and triggers onSource', async () => {
     const user = userEvent.setup();
     const onSource = vi.fn();
+    const onProposeLink = vi.fn();
     const report: SemanticReport = {
       status: 'complete',
-      model: 'offline-meta-v1',
+      model: 'offline-meta-v2',
       suggestions: [
         {
           reason: 'named_result',
@@ -40,6 +41,7 @@ describe('SemanticEvidence', () => {
         title="Offline scattered-support candidates"
         defaultOpen={true}
         onSource={onSource}
+        onProposeLink={onProposeLink}
       />,
     );
 
@@ -52,5 +54,8 @@ describe('SemanticEvidence', () => {
 
     await user.click(screen.getByRole('button', { name: /Open matched passage/i }));
     expect(onSource).toHaveBeenCalledWith('p-match');
+
+    await user.click(screen.getByRole('button', { name: /Link in graph/i }));
+    expect(onProposeLink).toHaveBeenCalledWith('p-cue', 'p-match');
   });
 });

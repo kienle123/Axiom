@@ -5,7 +5,7 @@ from fastapi import HTTPException, Query
 from .analysis_cache import AnalysisCache, cache_path
 from .models import Extraction
 from .offline_pipeline import analyze, fingerprint
-from .semantic_retrieval import offline_support_evidence
+from .semantic_retrieval import SUPPORT_VERSION, offline_support_evidence
 
 PROFILES = {"auto", "proof", "derivation", "experimental", "mixed"}
 
@@ -79,12 +79,16 @@ def register_analysis(app, store):
     @app.get("/api/documents/{document_id}/analysis/support")
     def support_bundles(document_id: str, profile: str = "auto"):
         try:
-            data, _, _ = document_analysis(store, document_id, profile)
+            data, info, cache = document_analysis(store, document_id, profile)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-        extraction = Extraction.model_validate(data["extraction"])
-        report = offline_support_evidence(data, extraction)
+        report, hit = cache.get_or_build_support(
+            info["key"],
+            SUPPORT_VERSION,
+            lambda: offline_support_evidence(data, Extraction.model_validate(data["extraction"])),
+        )
         return {
             **report,
+            "cached": hit,
             "notice": "Scattered-support bundles retrieve multi-hop context for human review; they do not establish scientific dependencies.",
         }

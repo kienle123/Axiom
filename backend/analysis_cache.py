@@ -75,6 +75,7 @@ class AnalysisCache:
                 """)
             db.executescript("""
         CREATE TABLE IF NOT EXISTS entries(key TEXT PRIMARY KEY, created REAL NOT NULL, payload TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS support_reports(entry_key TEXT NOT NULL REFERENCES entries(key) ON DELETE CASCADE, version TEXT NOT NULL, created REAL NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(entry_key, version));
         CREATE TABLE IF NOT EXISTS chunks(id INTEGER PRIMARY KEY,entry_key TEXT NOT NULL REFERENCES entries(key) ON DELETE CASCADE,chunk_id TEXT NOT NULL,unit_id TEXT NOT NULL,role TEXT NOT NULL,label TEXT,section TEXT,page INTEGER,text TEXT NOT NULL,search_text TEXT NOT NULL DEFAULT '',anchors TEXT NOT NULL,UNIQUE(entry_key,chunk_id));
         CREATE INDEX IF NOT EXISTS chunk_entry ON chunks(entry_key);
         CREATE VIRTUAL TABLE IF NOT EXISTS chunk_search USING fts5(search_text,content='chunks',content_rowid='id');
@@ -156,3 +157,35 @@ class AnalysisCache:
             return [{**dict(r), "anchors": json.loads(r["anchors"])} for r in rows]
         finally:
             db.close()
+
+    def get_or_build_support(self, entry_key, version, build):
+        with _LOCK:
+            db = self.connect()
+            try:
+                row = db.execute(
+                    "SELECT payload FROM support_reports WHERE entry_key=? AND version=?",
+                    (entry_key, version),
+                ).fetchone()
+                if row:
+                    try:
+                        return json.loads(row[0]), True
+                    except (ValueError, TypeError):
+                        db.execute(
+                            "DELETE FROM support_reports WHERE entry_key=? AND version=?",
+                            (entry_key, version),
+                        )
+                        db.commit()
+                report = build()
+                payload = json.dumps(report, ensure_ascii=False, separators=(",", ":"))
+                db.execute("BEGIN IMMEDIATE")
+                db.execute(
+                    "INSERT OR REPLACE INTO support_reports(entry_key, version, created, payload) VALUES(?,?,?,?)",
+                    (entry_key, version, time.time(), payload),
+                )
+                db.commit()
+                return report, False
+            except Exception:
+                db.rollback()
+                raise
+            finally:
+                db.close()

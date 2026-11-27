@@ -14,6 +14,8 @@ from .proof_links import (
     adjacent_derivations,
     calculation_cases,
     calculation_pointers,
+    formalizations,
+    implication_links,
     match_calculation_results,
     proof_locations,
     result_copies,
@@ -21,7 +23,7 @@ from .proof_links import (
     syntheses,
 )
 
-PIPELINE_VERSION = "cpu-structure-v11"
+PIPELINE_VERSION = "cpu-structure-v12"
 REFERENCE = re.compile(
     r"\b(?P<kind>Theorems?|Lemmas?|Propositions?|Corollar(?:y|ies)|Claims?|Definitions?|Assumptions?|Equations?|Eqns?\.|Eqs?\.)(?:\s+\(?|\s*\()(?P<label>"
     + LABEL
@@ -32,7 +34,7 @@ PREVIOUS = re.compile(
     r"\b(?:the\s+)?(?:previous|preceding)\s+(lemma|theorem|proposition|corollary|claim)\b", re.I
 )
 CUE = re.compile(
-    r"\b(?:by|using|use|uses|used|applying|apply|combine|combining|from|require|requires|invoking|invoke|proved?|proven|follows?|utilizing)\b",
+    r"\b(?:by|using|use|uses|used|applying|apply|combine|combining|from|require|requires|invoking|invoke|proved?|proven|follows?|utilizing|via|states?|asserts?|provides?|shown|showed|rely|relying|relies|constructs?)\b",
     re.I,
 )
 PROOF_INPUT = re.compile(r"(?:^|(?<=[.!?])\s+|\bwe\s+)(?:use|apply|invoke)\s+(?:the\s+)?$", re.I)
@@ -330,31 +332,38 @@ def analyze(passages, profile="auto"):
         if unit.label:
             definitions.setdefault((unit.role, unit.label.lower()), []).append(unit)
     # A proof's stated goal is not one of its premises.
+    proved = set()
     for unit in units:
-        if unit.role != "proof" or not unit.goal:
+        if unit.role != "proof" or (not unit.goal and not unit.extra_goals):
             continue
-        if unit.goal_unit_id:
-            goal = unit_by_id[canonical.get(unit.goal_unit_id, unit.goal_unit_id)]
-            anchors = unit.anchors()[:2] + unit_by_id[unit.goal_unit_id].anchors()[:1]
-        else:
-            goal, problem = resolve(unit.goal_kind, unit.goal, unit)
-            if problem:
-                diagnostic(
-                    problem, f"Proof goal {unit.goal_kind} {unit.goal} could not be resolved uniquely.", unit
-                )
-                continue
-            anchors = unit.anchors()[:2]
-        goals[unit.id] = goal.id
-        edge(
-            node_by_unit.get(goal.id),
-            node_by_unit.get(unit.id),
-            "proved_by",
-            unit,
-            anchors,
-            "Proof heading or adjacent mathematical statement identifies the proof goal",
-        )
+        goal_specs = []
+        if unit.goal:
+            goal_specs.append((unit.goal_kind, unit.goal, unit.goal_unit_id))
+        for gk, gl in unit.extra_goals:
+            goal_specs.append((gk, gl, None))
+        for g_kind, g_label, g_unit_id in goal_specs:
+            if g_unit_id:
+                goal = unit_by_id[canonical.get(g_unit_id, g_unit_id)]
+                anchors = unit.anchors()[:2] + unit_by_id[g_unit_id].anchors()[:1]
+            else:
+                goal, problem = resolve(g_kind, g_label, unit)
+                if problem:
+                    diagnostic(
+                        problem, f"Proof goal {g_kind} {g_label} could not be resolved uniquely.", unit
+                    )
+                    continue
+                anchors = unit.anchors()[:2]
+            goals.setdefault(unit.id, set()).add(goal.id)
+            proved.add(goal.id)
+            edge(
+                node_by_unit.get(goal.id),
+                node_by_unit.get(unit.id),
+                "proved_by",
+                unit,
+                anchors,
+                "Proof heading or adjacent mathematical statement identifies the proof goal",
+            )
     # Some authors give the proof as section prose following a restatement.
-    proved = set(goals.values())
     for key, repeat, number, heading, locator, arguments in proof_locations(passages, units, copies):
         if key in proved or key not in node_by_unit:
             continue
@@ -468,6 +477,65 @@ def analyze(passages, profile="auto"):
             unit, "preceding", text, anchors, inputs, [canonical.get(unit.id, unit.id)], corrections
         ):
             lead_ins.add(anchors[0].passage_id)
+    for unit, targets_text, header_anchors in formalizations(units):
+        if canonical.get(unit.id, unit.id) != unit.id:
+            continue
+        source = node_by_unit.get(unit.id)
+        if not source:
+            continue
+        refs = references(targets_text)
+        if not refs or any(ref["external"] for ref in refs):
+            continue
+        for ref in refs:
+            target, problem = resolve(ref["kind"], ref["label"], unit)
+            if problem or target is None or target.id == unit.id:
+                continue
+            edge(
+                source,
+                target_node(target),
+                "derived_from",
+                unit,
+                header_anchors + target.anchors()[:1],
+                "Result header explicitly points to its formal or proved statement",
+            )
+    for unit, inputs_text, outputs_text, anchors, rationale in implication_links(
+        units, nlp, canonical=canonical
+    ):
+        in_refs = references(inputs_text)
+        out_refs = references(outputs_text)
+        if (
+            not in_refs
+            or not out_refs
+            or any(r["external"] for r in in_refs)
+            or any(r["external"] for r in out_refs)
+        ):
+            continue
+        in_units = []
+        for r in in_refs:
+            target, problem = resolve(r["kind"], r["label"], unit)
+            if not problem and target is not None and target not in in_units:
+                in_units.append(target)
+        out_units = []
+        for r in out_refs:
+            target, problem = resolve(r["kind"], r["label"], unit)
+            if not problem and target is not None and target not in out_units:
+                out_units.append(target)
+        for out_u in out_units:
+            out_id = canonical.get(out_u.id, out_u.id)
+            source = node_by_unit.get(out_id)
+            if not source:
+                continue
+            for in_u in in_units:
+                if canonical.get(in_u.id, in_u.id) == out_id:
+                    continue
+                edge(
+                    source,
+                    target_node(in_u),
+                    "derived_from",
+                    unit,
+                    anchors + out_u.anchors()[:1],
+                    rationale,
+                )
     # Reference evidence is evaluated sentence by sentence, not with a cue anywhere in a long proof.
     for unit in units:
         if unit.role in ("section", "bibliography"):
@@ -499,6 +567,10 @@ def analyze(passages, profile="auto"):
                     unit.anchors(sentence["start"], sentence["end"]),
                     excerpt=text,
                 )
+            proof_goal_specs = [
+                (unit.goal_kind, (unit.goal or "").lower()),
+                *[(gk, gl.lower()) for gk, gl in unit.extra_goals],
+            ]
             refs = [
                 r
                 for r in refs
@@ -508,8 +580,7 @@ def analyze(passages, profile="auto"):
                         (unit.role == r["kind"] and unit.label.lower() == r["label"])
                         or (
                             unit.role == "proof"
-                            and unit.goal_kind == r["kind"]
-                            and (unit.goal or "").lower() == r["label"]
+                            and any(gk == r["kind"] and gl == r["label"] for gk, gl in proof_goal_specs)
                         )
                     )
                 )
@@ -564,26 +635,51 @@ def analyze(passages, profile="auto"):
                     continue
                 if unit.role == ref["kind"] and unit.label.lower() == ref["label"]:
                     continue
-                if (
-                    unit.role == "proof"
-                    and unit.goal_kind == ref["kind"]
-                    and (unit.goal or "").lower() == ref["label"]
+                if unit.role == "proof" and any(
+                    gk == ref["kind"] and gl == ref["label"] for gk, gl in proof_goal_specs
                 ):
                     continue
                 prefix = text[max(0, ref["start"] - 100) : ref["start"]]
+                reasoning_prefix = text[max(0, ref["start"] - 280) : ref["start"]]
                 suffix = text[ref["end"] :]
                 explicit = bool(
                     re.search(
-                        r"(?:by|using|applying|from|utilizing|invoking)\s+(?:the\s+)?(?:(?:result|bound|proof|conclusion|conditions|analysis)\s+(?:of|in|from)\s+)?$",
+                        r"(?:by|using|applying|from|utilizing|invoking|via)\s+(?:the\s+)?(?:(?:items?|parts?)\s+[\w\s,&()-]{1,35}\s+of\s+)?(?:(?:results?|bounds?|proofs?|conclusions?|conditions?|analysis|statements?|guarantees?)\s+(?:of|in|from)\s+)?$",
                         prefix,
                         re.I,
                     )
                     or ref in defined
                     or (reasoning and (ref in subjects or PROOF_INPUT.search(prefix)))
+                    or (
+                        reasoning
+                        and bool(
+                            re.search(
+                                r"\b(?:make\s+use\s+of|makes?\s+use\s+of|use|apply|invoke|rely\s+on|relies\s+on|relying\s+on)\b[^;]{1,260}\(\s*$",
+                                reasoning_prefix,
+                                re.I,
+                            )
+                        )
+                    )
                     or re.match(r"\s*(?:shows?|implies?|gives?|establishes?|guarantees?)\b", suffix, re.I)
                     or (
-                        re.match(r"^\s*In\s*$", prefix, re.I)
-                        and re.match(r"\s*,\s*we\s+(?:have\s+)?proved", suffix, re.I)
+                        reasoning
+                        and re.match(
+                            r"\s*(?:states?|asserts?|provides?|yields?|constructs?)\b",
+                            suffix,
+                            re.I,
+                        )
+                    )
+                    or (
+                        re.search(
+                            r"(?:^\s*|^(?:Moreover|Also|Furthermore|Specifically|Indeed|Next|First|Second|Finally|Recall that|Note that),?\s+|;\s+)In\s*$",
+                            prefix,
+                            re.I,
+                        )
+                        and re.match(
+                            r"\s*,\s*we\s+(?:have\s+)?(?:proved|shown|showed|established|constructed)\b",
+                            suffix,
+                            re.I,
+                        )
                     )
                     or re.search(r"conditions.{0,70}(?:bound|result).{0,20}of\s*$", prefix, re.I)
                     or any(
@@ -620,7 +716,7 @@ def analyze(passages, profile="auto"):
                         excerpt=text,
                     )
                     continue
-                if target.id == goals.get(unit.id) or target.id == unit.id:
+                if target.id in goals.get(unit.id, ()) or target.id == unit.id:
                     continue
                 if target not in targets:
                     targets.append(target)
@@ -644,7 +740,7 @@ def analyze(passages, profile="auto"):
                     for u in units[: unit_index[unit.id]]
                     if u.role == match[1].lower()
                     and u.scope == unit.scope
-                    and canonical.get(u.id, u.id) != goals.get(unit.id)
+                    and canonical.get(u.id, u.id) not in goals.get(unit.id, ())
                 ]
                 if candidates:
                     target = candidates[-1]
