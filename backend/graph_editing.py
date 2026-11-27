@@ -17,6 +17,17 @@ def customization(db, entity_id):
         "entity_id": entity_id, "payload": {}, "archived": 0, "version": 0}
 
 
+def load_customizations(db, document_id: str | None = None) -> dict[str, dict]:
+    if document_id is not None:
+        rows = db.execute(
+            "SELECT * FROM graph_customizations WHERE document_id=? OR document_id IS NULL",
+            (document_id,),
+        )
+    else:
+        rows = db.execute("SELECT * FROM graph_customizations")
+    return {row["entity_id"]: {**dict(row), "payload": json.loads(row["payload"])} for row in rows}
+
+
 def archived(db, entity_id):
     return bool(customization(db, entity_id)["archived"])
 
@@ -38,11 +49,46 @@ def node_record(db, identity, include_deleted=False):
     return {**dict(row), **json.loads(row["payload"]), "candidate": pending}
 
 
+def apply_node_presentation(node: dict, meta: dict | None) -> dict:
+    payload = meta["payload"] if meta else {}
+    return {
+        **node,
+        "name": payload.get("name", ""),
+        "summary": payload.get("summary", ""),
+        "collapsed": payload.get("collapsed", False),
+        "graph_version": meta["version"] if meta else 0,
+    }
+
+
 def node_presentation(db, node):
-    meta = customization(db, node["id"])
-    return {**node, "name": meta["payload"].get("name", ""),
-            "summary": meta["payload"].get("summary", ""),
-            "collapsed": meta["payload"].get("collapsed", False), "graph_version": meta["version"]}
+    return apply_node_presentation(node, customization(db, node["id"]))
+
+
+def format_edge_record(
+    row: dict,
+    *,
+    pending: bool,
+    meta: dict | None,
+    origin_proposal: dict | None,
+    document_id: str | None,
+) -> dict:
+    item = {**dict(row), **(json.loads(row["payload"]) if pending else {}), "candidate": pending}
+    meta_payload = meta["payload"] if meta else {}
+    evidence = json.loads(origin_proposal["payload"]) if origin_proposal else (item if pending else {})
+    item["anchors"] = meta_payload.get("anchors", evidence.get("anchors", []))
+    item["human_authored"] = meta_payload.get(
+        "human_authored",
+        evidence.get("human_authored", not pending and not origin_proposal),
+    )
+    item["version"] = (
+        row["version"]
+        if pending
+        else max(origin_proposal["version"] if origin_proposal else 1, meta_payload.get("edge_version", 1))
+    )
+    item["graph_version"] = meta["version"] if meta else 0
+    item["document_id"] = document_id
+    item["payload"] = None
+    return item
 
 
 def edge_record(db, identity, include_deleted=False):
@@ -58,15 +104,18 @@ def edge_record(db, identity, include_deleted=False):
         active(db, item["source"])
         active(db, item["target"])
     meta = customization(db, identity)
-    proposal = db.execute("SELECT payload,version FROM proposals WHERE id=?", (row["proposal_id"],)).fetchone() if not pending and row["proposal_id"] else None
-    evidence = json.loads(proposal["payload"]) if proposal else item if pending else {}
-    item["anchors"] = meta["payload"].get("anchors", evidence.get("anchors", []))
-    item["human_authored"] = meta["payload"].get("human_authored", evidence.get("human_authored", not pending and not proposal))
-    item["version"] = row["version"] if pending else max(proposal["version"] if proposal else 1, meta["payload"].get("edge_version", 1))
-    item["graph_version"] = meta["version"]
-    item["document_id"] = node_record(db, item["source"], True)["document_id"]
-    item["payload"] = None
-    return item
+    proposal = (
+        db.execute("SELECT payload,version FROM proposals WHERE id=?", (row["proposal_id"],)).fetchone()
+        if not pending and row["proposal_id"]
+        else None
+    )
+    return format_edge_record(
+        dict(row),
+        pending=pending,
+        meta=meta,
+        origin_proposal=dict(proposal) if proposal else None,
+        document_id=node_record(db, item["source"], True)["document_id"],
+    )
 
 
 def save_customization(db, identity, kind, document_id, expected, *, payload=None, deleted=None, action="edit_graph_presentation", record=True):

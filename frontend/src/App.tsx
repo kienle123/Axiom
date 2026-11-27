@@ -201,8 +201,11 @@ export default function App() {
     (n) => !projectId || (n.document_id && scopePapers.some((p) => p.id === n.document_id)),
   );
   const pending = scopedNodes.filter((n) => n.candidate);
+  const totalPending = scopePapers.reduce((sum, p) => sum + p.candidates, 0);
   const accepted = scopedNodes.filter((n) => !n.candidate && n.type !== 'source');
   const dataEpoch = useRef(0);
+  const paperIdRef = useRef(paperId);
+  paperIdRef.current = paperId;
 
   const inPaperWorkspace = Boolean(paper && (view === 'graph' || view === 'reader' || view === 'review' || view === 'analysis'));
 
@@ -218,10 +221,12 @@ export default function App() {
     });
   }, []);
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (targetPaperId?: string | null) => {
+    const scopeId = targetPaperId !== undefined ? targetPaperId : paperIdRef.current;
+    const graphPath = scopeId ? `/graph?document_id=${encodeURIComponent(scopeId)}` : '/graph';
     const [ps, g, h, prs] = await Promise.all([
       api<Paper[]>('/documents'),
-      api<Graph>('/graph'),
+      api<Graph>(graphPath),
       api<Health>('/health'),
       api<Project[]>('/projects'),
     ]);
@@ -230,6 +235,14 @@ export default function App() {
     setHealth(h);
     setProjects(prs);
     return { ps, g, prs };
+  }, []);
+
+  const refreshPaperGraph = useCallback(async (targetPaperId?: string | null) => {
+    const scopeId = targetPaperId !== undefined ? targetPaperId : paperIdRef.current;
+    const graphPath = scopeId ? `/graph?document_id=${encodeURIComponent(scopeId)}` : '/graph';
+    const g = await api<Graph>(graphPath);
+    setGraph(g);
+    return g;
   }, []);
 
   useEffect(() => {
@@ -258,7 +271,23 @@ export default function App() {
     setReaderPage(1);
     setNavigation([]);
     setTrail(ROOT_TRAIL);
-    if (!paperId) return;
+    if (!paperId) {
+      api<Graph>('/graph')
+        .then((g) => {
+          if (epoch === dataEpoch.current) setGraph(g);
+        })
+        .catch((e) => {
+          if (epoch === dataEpoch.current) setError(e.message);
+        });
+      return;
+    }
+    api<Graph>(`/graph?document_id=${encodeURIComponent(paperId)}`)
+      .then((g) => {
+        if (epoch === dataEpoch.current) setGraph(g);
+      })
+      .catch((e) => {
+        if (epoch === dataEpoch.current) setError(e.message);
+      });
     api<Run[]>(`/documents/${paperId}/runs`)
       .then((r) => {
         if (epoch === dataEpoch.current) setRunHistory({ paperId, runs: r });
@@ -602,7 +631,7 @@ export default function App() {
       body.append('file', file);
       const doc = await api<Paper>('/documents', { method: 'POST', body });
       if (projectId) await api(`/projects/${projectId}/papers/${doc.id}`, { method: 'PUT' });
-      const { ps } = await reload();
+      const { ps } = await reload(doc.id);
       choosePaper(ps.find((p) => p.id === doc.id)!);
       setNotice('PDF imported locally. Run extraction to propose knowledge.');
     });
@@ -615,7 +644,7 @@ export default function App() {
         await api(`/documents/${doc.id}/extract`, { method: 'POST', body: JSON.stringify({ mode: 'offline' }) });
       }
       if (projectId) await api(`/projects/${projectId}/papers/${doc.id}`, { method: 'PUT' });
-      const { g, ps } = await reload();
+      const { g, ps } = await reload(doc.id);
       const target = g.nodes.find((n) => n.document_id === doc.id && n.candidate)?.id ?? null;
       choosePaper(ps.find((p) => p.id === doc.id)!);
       setSelectedId(target);
@@ -728,7 +757,7 @@ export default function App() {
         method: 'PATCH',
         body: JSON.stringify({ expected_graph_version: node.graph_version ?? 0, collapsed: !node.collapsed }),
       });
-      await reload();
+      await refreshPaperGraph();
     });
   }
 
@@ -740,7 +769,7 @@ export default function App() {
         method: 'PATCH',
         body: JSON.stringify({ collapsed, nodes: nodes.map((n) => ({ id: n.id, expected_graph_version: n.graph_version ?? 0 })) }),
       });
-      await reload();
+      await refreshPaperGraph();
     });
   }
 
@@ -947,7 +976,7 @@ export default function App() {
             <button className={view === 'review' ? 'active' : ''} title="Review inbox" onClick={() => setView('review')}>
               <CheckCircle2 size={17} />
               <span>Review inbox</span>
-              {pending.length > 0 && <span className="nav-count pending-count">{pending.length}</span>}
+              {totalPending > 0 && <span className="nav-count pending-count">{totalPending}</span>}
             </button>
           </nav>
 

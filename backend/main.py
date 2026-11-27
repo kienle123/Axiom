@@ -1,7 +1,9 @@
+from collections import OrderedDict
 import hashlib
 import json
 import os
 import sqlite3
+import threading
 from pathlib import Path
 import httpx
 import pymupdf
@@ -28,8 +30,8 @@ from .zotero import register_zotero
 from .projects import register_projects
 from .citations import index_document, register_citations
 from .backups import register_backups
-from .graph_editing import (active, archived, node_record, node_presentation, edge_record,
-                           save_presentation, add_connection, register_graph_editing)
+from .graph_editing import (active, apply_node_presentation, archived, format_edge_record, load_customizations,
+                           node_record, save_presentation, add_connection, register_graph_editing)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -37,6 +39,9 @@ def create_app(data_dir: Path | None = None):
     app = FastAPI(title="Axiom local research workspace", version="0.1.0")
     store = Store(data_directory(data_dir))
     app.state.store = store
+    page_cache: OrderedDict[tuple[str, int], bytes] = OrderedDict()
+    page_cache_lock = threading.Lock()
+    max_page_cache = 64
 
     @app.middleware("http")
     async def local_only(request: Request, call_next):
@@ -132,7 +137,39 @@ def create_app(data_dir: Path | None = None):
     @app.get("/api/documents")
     def documents():
         with store.connect() as db:
-            return [document_json(db, d) for d in db.execute("SELECT * FROM documents ORDER BY created_at DESC").fetchall()]
+            docs = db.execute("SELECT * FROM documents ORDER BY created_at DESC").fetchall()
+            project_map: dict[str, list[str]] = {}
+            for doc_id, proj_id in db.execute("SELECT document_id, project_id FROM project_documents"):
+                project_map.setdefault(doc_id, []).append(proj_id)
+            candidate_counts = {
+                doc_id: count
+                for doc_id, count in db.execute(
+                    """SELECT p.document_id, count(*) FROM proposals p
+                       LEFT JOIN graph_customizations g ON g.entity_id=p.id
+                       WHERE p.kind='node' AND p.status='pending' AND COALESCE(g.archived,0)=0
+                       GROUP BY p.document_id"""
+                )
+            }
+            reviewed_counts = {
+                doc_id: count
+                for doc_id, count in db.execute(
+                    """SELECT n.document_id, count(*) FROM nodes n
+                       LEFT JOIN graph_customizations g ON g.entity_id=n.id
+                       WHERE n.proposal_id IS NOT NULL AND COALESCE(g.archived,0)=0
+                       GROUP BY n.document_id"""
+                )
+            }
+            result = []
+            for row in docs:
+                doc = dict(row)
+                metadata = json.loads(doc["metadata"])
+                doc["metadata"] = {k: v for k, v in metadata.items() if k != "raw_blocks"}
+                doc["warnings"] = json.loads(doc["warnings"])
+                doc["project_ids"] = project_map.get(doc["id"], [])
+                doc["candidates"] = candidate_counts.get(doc["id"], 0)
+                doc["reviewed"] = reviewed_counts.get(doc["id"], 0)
+                result.append(doc)
+            return result
 
     @app.post("/api/documents", status_code=201)
     async def upload(file: UploadFile = File(...)):
@@ -161,14 +198,30 @@ def create_app(data_dir: Path | None = None):
             return [{**dict(p), "bbox": json.loads(p["bbox"])} for p in db.execute("SELECT * FROM passages WHERE document_id=? ORDER BY page,rowid", (document_id,))]
 
     @app.get("/api/documents/{document_id}/pages/{page}/image")
-    def page_image(document_id: str, page: int):
+    def page_image(document_id: str, page: int, request: Request):
         with store.connect() as db:
             doc = require(db, "documents", document_id)
         if page < 1 or page > doc["pages"]:
             raise HTTPException(404, "Page not found")
+        etag = f'"{doc["sha256"]}-p{page}-s15"'
+        headers = {"ETag": etag, "Cache-Control": "private, max-age=31536000, immutable"}
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers=headers)
+        cache_key = (doc["sha256"], page)
+        with page_cache_lock:
+            cached = page_cache.get(cache_key)
+            if cached is not None:
+                page_cache.move_to_end(cache_key)
+                return Response(cached, media_type="image/png", headers=headers)
         with pymupdf.open(store.root / "documents" / f"{document_id}.pdf") as pdf:
             pix = pdf[page - 1].get_pixmap(matrix=pymupdf.Matrix(1.5, 1.5), alpha=False)
-            return Response(pix.tobytes("png"), media_type="image/png")
+            png = pix.tobytes("png")
+        with page_cache_lock:
+            page_cache[cache_key] = png
+            page_cache.move_to_end(cache_key)
+            if len(page_cache) > max_page_cache:
+                page_cache.popitem(last=False)
+        return Response(png, media_type="image/png", headers=headers)
 
     @app.post("/api/documents/{document_id}/extract")
     def extract(document_id: str, body: ExtractionRequest):
@@ -288,29 +341,123 @@ def create_app(data_dir: Path | None = None):
     @app.get("/api/graph")
     def graph(document_id: str | None = None, q: str = ""):
         with store.connect() as db:
-            retained_runs={r['id'] for r in db.execute("SELECT id FROM runs WHERE status='superseded'")}
+            if document_id is not None:
+                retained_runs = {
+                    r["id"]
+                    for r in db.execute("SELECT id FROM runs WHERE status='superseded' AND document_id=?", (document_id,))
+                }
+                node_rows = db.execute("SELECT * FROM nodes WHERE document_id=?", (document_id,)).fetchall()
+                proposal_node_rows = db.execute(
+                    "SELECT * FROM proposals WHERE document_id=? AND kind='node' AND status='pending'",
+                    (document_id,),
+                ).fetchall()
+            else:
+                retained_runs = {r["id"] for r in db.execute("SELECT id FROM runs WHERE status='superseded'")}
+                node_rows = db.execute("SELECT * FROM nodes").fetchall()
+                proposal_node_rows = db.execute("SELECT * FROM proposals WHERE kind='node' AND status='pending'").fetchall()
+
+            customs = load_customizations(db, document_id)
+            is_archived = lambda entity_id: bool((customs.get(entity_id) or {}).get("archived"))
+
             nodes = []
-            for row in db.execute("SELECT * FROM nodes"):
+            for row in node_rows:
+                if is_archived(row["id"]):
+                    continue
                 data = json.loads(row["payload"])
-                nodes.append({**dict(row), **data, "payload": None, "candidate": False, "review_status": "accepted"})
-            for row in db.execute("SELECT * FROM proposals WHERE kind='node' AND status='pending'"):
-                nodes.append({**dict(row), **json.loads(row["payload"]), "payload": None, "candidate": True,
-                              "review_status": "pending", "retained": row["run_id"] in retained_runs})
-            if document_id:
-                nodes = [n for n in nodes if n["document_id"] == document_id]
-            nodes = [node_presentation(db,n) for n in nodes if not archived(db,n["id"])]
+                nodes.append(
+                    apply_node_presentation(
+                        {**dict(row), **data, "payload": None, "candidate": False, "review_status": "accepted"},
+                        customs.get(row["id"]),
+                    )
+                )
+            for row in proposal_node_rows:
+                if is_archived(row["id"]):
+                    continue
+                nodes.append(
+                    apply_node_presentation(
+                        {
+                            **dict(row),
+                            **json.loads(row["payload"]),
+                            "payload": None,
+                            "candidate": True,
+                            "review_status": "pending",
+                            "retained": row["run_id"] in retained_runs,
+                        },
+                        customs.get(row["id"]),
+                    )
+                )
             if q:
-                nodes = [n for n in nodes if q.casefold() in dump(n).casefold()]
+                needle = q.casefold()
+                nodes = [n for n in nodes if needle in dump(n).casefold()]
+
             ids = {n["id"] for n in nodes}
-            edges = [edge_record(db,e["id"]) for e in db.execute("SELECT * FROM edges")
-                     if e["source"] in ids and e["target"] in ids and not archived(db,e["id"])]
-            for row in db.execute("SELECT * FROM proposals WHERE kind='edge' AND status='pending'"):
+            node_docs = {n["id"]: n["document_id"] for n in nodes}
+
+            if document_id is not None:
+                edge_rows = db.execute(
+                    "SELECT e.* FROM edges e JOIN nodes n ON n.id=e.source WHERE n.document_id=?",
+                    (document_id,),
+                ).fetchall()
+                proposal_edge_rows = db.execute(
+                    "SELECT * FROM proposals WHERE document_id=? AND kind='edge' AND status='pending'",
+                    (document_id,),
+                ).fetchall()
+            else:
+                edge_rows = db.execute("SELECT * FROM edges").fetchall()
+                proposal_edge_rows = db.execute("SELECT * FROM proposals WHERE kind='edge' AND status='pending'").fetchall()
+
+            accepted_edges = [
+                row
+                for row in edge_rows
+                if row["source"] in ids and row["target"] in ids and not is_archived(row["id"])
+            ]
+            proposal_ids = sorted({row["proposal_id"] for row in accepted_edges if row["proposal_id"]})
+            origin_proposals: dict[str, dict] = {}
+            for i in range(0, len(proposal_ids), 900):
+                chunk = proposal_ids[i : i + 900]
+                placeholders = ",".join("?" for _ in chunk)
+                for pr in db.execute(f"SELECT id, payload, version FROM proposals WHERE id IN ({placeholders})", chunk):
+                    origin_proposals[pr["id"]] = dict(pr)
+
+            edges = [
+                format_edge_record(
+                    dict(row),
+                    pending=False,
+                    meta=customs.get(row["id"]),
+                    origin_proposal=origin_proposals.get(row["proposal_id"]) if row["proposal_id"] else None,
+                    document_id=node_docs[row["source"]],
+                )
+                for row in accepted_edges
+            ]
+            for row in proposal_edge_rows:
+                if is_archived(row["id"]):
+                    continue
                 data = json.loads(row["payload"])
-                if data["source"] in ids and data["target"] in ids and not archived(db,row["id"]):
-                    edges.append({**edge_record(db,row["id"]), "retained": row["run_id"] in retained_runs})
+                if data["source"] in ids and data["target"] in ids:
+                    edges.append(
+                        {
+                            **format_edge_record(
+                                dict(row),
+                                pending=True,
+                                meta=customs.get(row["id"]),
+                                origin_proposal=None,
+                                document_id=node_docs[data["source"]],
+                            ),
+                            "retained": row["run_id"] in retained_runs,
+                        }
+                    )
             for node in nodes:
                 if node["candidate"] and node["document_id"] in ids:
-                    edges.append({"id": f"provenance-{node['id']}", "source": node["id"], "target": node["document_id"], "type": "reported_in", "candidate": True, "structural": True})
+                    edges.append(
+                        {
+                            "id": f"provenance-{node['id']}",
+                            "source": node["id"],
+                            "target": node["document_id"],
+                            "type": "reported_in",
+                            "candidate": True,
+                            "structural": True,
+                        }
+                    )
             return {"nodes": nodes, "edges": edges}
 
     @app.post("/api/proposals/{proposal_id}/review")

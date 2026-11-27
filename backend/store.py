@@ -110,6 +110,23 @@ CREATE TABLE IF NOT EXISTS graph_customizations (
 CREATE INDEX IF NOT EXISTS graph_customizations_document ON graph_customizations(document_id,archived);
 """
 
+INDEX_DDL = """
+CREATE INDEX IF NOT EXISTS nodes_document ON nodes(document_id);
+CREATE INDEX IF NOT EXISTS edges_source ON edges(source);
+CREATE INDEX IF NOT EXISTS edges_target ON edges(target);
+CREATE INDEX IF NOT EXISTS runs_document_created ON runs(document_id, created_at);
+CREATE INDEX IF NOT EXISTS proposals_document_kind_status ON proposals(document_id, kind, status);
+CREATE INDEX IF NOT EXISTS project_documents_document ON project_documents(document_id);
+"""
+REQUIRED_INDEXES = frozenset({
+    "nodes_document",
+    "edges_source",
+    "edges_target",
+    "runs_document_created",
+    "proposals_document_kind_status",
+    "project_documents_document",
+})
+
 class Store:
     def __init__(self, root: Path):
         self.root = root
@@ -131,7 +148,11 @@ class Store:
                     path.chmod(0o600)
             if version < DATABASE_VERSION:
                 db.execute("PRAGMA journal_mode=WAL")
-                db.executescript("BEGIN IMMEDIATE;\n" + DDL + PROJECT_DDL + GRAPH_DDL + f"\nPRAGMA user_version={DATABASE_VERSION};\nCOMMIT;")
+                db.executescript("BEGIN IMMEDIATE;\n" + DDL + PROJECT_DDL + GRAPH_DDL + INDEX_DDL + f"\nPRAGMA user_version={DATABASE_VERSION};\nCOMMIT;")
+            else:
+                existing = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+                if not REQUIRED_INDEXES <= existing:
+                    db.executescript(INDEX_DDL)
 
     def recover_interrupted_runs(self):
         """Called only by the runner after taking the exclusive workspace lock."""

@@ -87,10 +87,14 @@ def register_citations(app,store):
     def citations(document_id: str):
         with store.connect() as db:
             if not db.execute("SELECT id FROM documents WHERE id=?",(document_id,)).fetchone(): raise HTTPException(404,"Paper not found")
+            passage_pages = {
+                row["id"]: row["page"]
+                for row in db.execute("SELECT id, page FROM passages WHERE document_id=?", (document_id,))
+            }
             rows=[]
             for row in db.execute("SELECT * FROM citations WHERE document_id=? ORDER BY CAST(label AS INTEGER),created_at",(document_id,)):
                 entry=dict(row); entry["anchors"]=json.loads(row["anchors"])
-                entry["pages"]=[db.execute("SELECT page FROM passages WHERE id=?",(a["passage_id"],)).fetchone()[0] for a in entry["anchors"]]
+                entry["pages"]=[passage_pages[a["passage_id"]] for a in entry["anchors"]]
                 rows.append(entry)
             return rows
 
