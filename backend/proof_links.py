@@ -21,6 +21,12 @@ _SYNTHESIS = re.compile(
 )
 _HEDGE = re.compile(r'\b(?:not|if|would|could|might|only a sketch|attempt|conjecture)\b', re.I)
 _RESULT_GROUP = rf'(?:theorems|lemmas|propositions|corollaries|claims)\s+{LABEL}(?:(?:,\s*(?:and\s+)?|\s+and\s+)(?:{_RESULT}|{LABEL}))*'
+_ADJACENT_DERIVATION = re.compile(
+    rf'^(?:(?:Finally,\s+)?(?:Putting together|Combining) (?P<group>{_RESULT_GROUP}|{_RESULT_LIST}) '
+    r'(?:leads? us to|gives?|yields?) the following (?:fact|result|corollary)'
+    rf'|(?:Finally,\s+)?by combining (?P<first>{_RESULT}) with (?P<second>{_RESULT}), '
+    r'we (?:obtain|derive|establish) [^.?!]{6,140})\.$', re.I,
+)
 _CALCULATION_POINTER = re.compile(
     rf'\b(?:gives?|yields?|establish(?:es)?|prove[sd]?) (?:the )?(?:(?:headline|main) results? )?'
     rf'(?P<results>{_RESULT_GROUP})\.\s+'
@@ -124,6 +130,25 @@ def syntheses(units):
                 anchor = unit.anchors(offset + m.start(), offset + m.end())
                 yield unit, offset + m.start(), m[0].strip(), anchor, m['input'], m['output']
             offset += len(part['quote']) + 1
+
+
+def adjacent_derivations(passages, units):
+    """Resolve an explicit combination followed immediately by a labeled result."""
+    for unit in units:
+        if unit.role not in MATH or not unit.label:
+            continue
+        part = unit.parts[0]
+        ordinal = part['ordinal']
+        if not ordinal or part['start'] != 0:
+            continue
+        previous = passages[ordinal-1]
+        if unit.page-previous['page'] > 1:
+            continue
+        text = previous['text'].strip()
+        match = _ADJACENT_DERIVATION.fullmatch(text)
+        if match and not _HEDGE.search(text):
+            inputs = match['group'] or f"{match['first']} and {match['second']}"
+            yield unit, text, [Anchor(passage_id=previous['id'], quote=text), *unit.anchors()[:1]], inputs
 
 
 def calculation_pointers(units):

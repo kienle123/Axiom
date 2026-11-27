@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 from backend.analysis_cache import AnalysisCache,cache_path
 from backend.chunking import structural_units,retrieval_chunks
-from backend.offline_pipeline import analyze,fingerprint
+from backend.offline_pipeline import analyze,fingerprint,references
 from backend.extraction import validate_provenance
 from backend.main import create_app
 from backend.models import Extraction
@@ -70,6 +70,76 @@ def test_ambiguous_same_scope_labels_abstain():
 def test_appendix_scopes_resolve_repeated_local_labels():
  _,r,_=result('A Appendix about bounded sequences','Lemma 1. The appendix A sequence is bounded above.','B Appendix about positive sequences','Lemma 1. The appendix B sequence is positive.','Theorem 2. The appendix B assertion follows.','Proof. By Lemma 1, the appendix B assertion follows. ■')
  assert targets(r,'Theorem 2.')==['Lemma 1. The appendix B sequence is positive.']
+
+
+def test_colon_appendices_and_adjacent_proofs_keep_reused_labels_distinct():
+ a,r,_=result('Appendix C: Gaussian estimation','1. Conventional Gaussian measurements',
+              'Lemma 5. Gaussian conditioning determines the covariance of the first estimator.',
+              'Proof. The Schur complement gives the covariance. QED.',
+              'Appendix D: Quantum character estimates',
+              'Lemma 5. Weyl characters have approximately orthogonal feature amplitudes.',
+              'Proof. The Fourier transform bounds the off-diagonal terms. QED.',
+              'Lemma 5. Another estimate bounds the nonzero Fourier coefficients.',
+              'Proof. Parseval gives the required normalization. QED.')
+ assert [u['scope'] for u in a['units'] if u['role']=='lemma']==['C','D','D']
+ nodes={n.key:n for n in r.nodes}
+ links=[(nodes[e.source_key].anchors[0].passage_id,nodes[e.target_key].anchors[0].passage_id)
+        for e in r.edges if e.type=='proved_by']
+ assert links==[('p2','p3'),('p5','p6'),('p7','p8')]
+
+
+def test_a_later_local_label_cannot_capture_an_ambiguous_cross_appendix_reference():
+ _,r,_=result('Appendix C: Gaussian estimates','Lemma 11. Gaussian conditioning determines the covariance.',
+              'Appendix D: Bounds in the Weyl basis','Theorem 6. The procedure is effective.',
+              'Proof. By Lemma 11, we can find the relevant covariance. QED.',
+              'Lemma 11. A different inequality bounds a distributional tail.')
+ assert targets(r,'Theorem 6.')==[]
+
+
+def test_compact_appendix_equations_and_explicit_definition_use():
+ assert references('We use the following definitions and equations.')==[]
+ _,r,_=result('Appendix D: Gaussian estimates','Definition 14. A bounded observation has finite variance.',
+              'a = b + c (D54)', 'Lemma 2. A bounded observation, as in Definition 14, admits a stable estimate.',
+              'Proof. Using Eq. (D54), we obtain the estimate. QED.')
+ by_key={n.key:n.type.value for n in r.nodes}
+ assert {(by_key[e.source_key],by_key[e.target_key]) for e in r.edges if e.type=='requires'}=={
+     ('lemma','concept'),('proof','mathematical_relation')}
+
+
+@pytest.mark.parametrize(('repeated','linked'),[(' as in Theorem 24',True),('',False)])
+def test_joint_lead_in_requires_corroboration_to_recover_a_wrong_result_type(repeated,linked):
+ _,r,_=result('Appendix D: Local measurement bounds',
+              'Lemma 24. Every admissible measurement satisfies the stated lower bound.',
+              'Theorem D.27. An explicit protocol attains the upper bound.',
+              'Putting together Theorems 24 and D.27 leads us to the following fact.',
+              f'Corollary 28. In the setting{repeated}, the two bounds match.')
+ step=next((n for n in r.nodes if n.type=='derivation'),None)
+ assert bool(step)==linked
+ if linked:
+     edges=[e for e in r.edges if e.source_key==step.key]
+     assert len(edges)==2
+     corrected=next(e for e in edges if e.rationale.startswith('Inferred input'))
+     assert [a.passage_id for a in corrected.anchors]==['p3','p4','p1']
+     assert any(e.type=='derived_from' and e.target_key==step.key for e in r.edges)
+
+
+def test_next_result_lead_in_is_not_a_premise_of_the_preceding_proof():
+ _,r,_=result('Appendix E: Resource separations','Theorem E.13. A depth restriction gives the lower bound.',
+              'Lemma 18. A finite-depth construction attains the upper bound.',
+              'Proof. Start from the vacuum state and apply the controlled displacement.',
+              'Finally, by combining Lemma 18 with Theorem E.13, we obtain the full separation.',
+              'Corollary 19. The unrestricted class has an advantage over the restricted class.')
+ assert targets(r,'Lemma 18.')==[]
+ step=next(n for n in r.nodes if n.type=='derivation')
+ assert len([e for e in r.edges if e.source_key==step.key and e.type=='requires'])==2
+
+
+def test_prose_after_a_complete_definition_cannot_attach_a_premise_to_it():
+ _,r,_=result('Lemma 1. Every expectation is bounded by the maximal eigenvalue.',
+              'Definition 2. The response is the expectation of a fixed observable.',
+              'For a different example, by Lemma 1 the estimator has bounded expectation.')
+ definition=next(n for n in r.nodes if n.type=='concept')
+ assert not any(e.source_key==definition.key for e in r.edges)
 
 
 def test_repeated_theorem_connects_its_early_statement_to_a_late_proof():

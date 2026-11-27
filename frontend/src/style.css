@@ -25,6 +25,7 @@
 .overview-strip>div{min-width:0}
 .overview-strip>div>span:last-child{overflow-wrap:anywhere}
 .workspace-label>div{min-width:0;overflow-wrap:anywhere}
+.workspace-label>.icon-button{margin-left:auto;flex-shrink:0}
 .brand{gap:7px;padding-left:3px;padding-right:3px}
 .project-dot{min-width:20px;height:20px;flex-shrink:0}
 .reference-top,.inspector-meta,.section-title,.review-item>div{flex-wrap:wrap}

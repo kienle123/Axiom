@@ -4,12 +4,16 @@ import hashlib
 import re
 from .models import Anchor
 
-CHUNK_VERSION='structural-chunks-v4'
-LABEL=r'(?:\d+(?:\.\d+)*[a-z]?|[A-Z](?:\.\d+)*)'
+CHUNK_VERSION='structural-chunks-v5'
+LABEL=r'(?:\d+(?:\.\d+)*[a-z]?|[A-Z]\d+(?:\.\d+)*[a-z]?|[A-Z](?:\.\d+)*)'
 MATH={'theorem','lemma','proposition','corollary','claim'}
 # Definitions require a source heading boundary, never just an inline citation.
 HEADING=re.compile(r'(?:^|(?<=[.!?])\s+)(?P<role>Theorem|Lemma|Proposition|Corollary|Claim|Conjecture|Definition|Assumption|Proof|Derivation|Experiment|Equation)\b(?:\s+(?:of|for)\s+(?P<goal_kind>Theorem|Lemma|Proposition|Corollary|Claim)\s*)?(?:\s*\(?(?P<label>'+LABEL+r')\)?)?',re.M)
-SECTION=re.compile(r'^(?:Appendix\s+(?=[A-Z]\b))?(?P<number>\d+(?:\.\d+)*|[A-Z](?:\.\d+)*)\s+(?P<title>[A-Z][A-Za-z][^=≤≥]{3,95})$')
+SECTION=re.compile(
+    r'^(?:(?P<appendix>Appendix)\s+(?=[A-Z]\b))?(?P<number>\d+(?:\.\d+)*|[A-Z](?:\.\d+)*)'
+    r'(?(appendix):?\s+|\.?\s+)(?P<title>[A-Z][A-Za-z][^=≤≥]{3,95})(?<![.!?;])$'
+)
+EQUATION_END=re.compile(rf'(?s)^(.{{8,}})\(({LABEL})\)\s*[,.;]?$')
 QED=re.compile(r'■|□|∎|\bQED\b|\bQ\.E\.D\.\b')
 REFERENCE_ENTRY=re.compile(r'^\[(?:\d+|[A-Z][\w+.-]*\d{2}[a-z]?)\]\s+[A-Z].{10,}\b(?:19|20)\d{2}\b')
 
@@ -24,6 +28,7 @@ class Unit:
     goal:str|None=None
     goal_kind:str|None=None
     incomplete:bool=False
+    goal_unit_id:str|None=None
     @property
     def text(self):return ' '.join(p['quote'] for p in self.parts)
     @property
@@ -41,7 +46,7 @@ class Unit:
     def record(self):return {**asdict(self),'text':self.text,'page':self.page}
 
 def structural_units(passages):
-    units=[];current=None;section='';scope='main';diagnostics=[]
+    units=[];current=None;section='';scope='main';diagnostics=[];adjacent_goals=[]
     def flush():
         nonlocal current
         if current and current.parts:
@@ -64,12 +69,11 @@ def structural_units(passages):
         if (scope!='bibliography' and ordinal+1<len(passages) and REFERENCE_ENTRY.match(text)
                 and REFERENCE_ENTRY.match(passages[ordinal+1]['text'])):
             flush();scope='bibliography';section='References'
-        heading=SECTION.fullmatch(text.strip())
+        heading=None if EQUATION_END.fullmatch(text.strip()) else SECTION.fullmatch(text.strip())
         if len(text)<110 and (heading or text.strip().lower() in ('references','bibliography','abstract','conclusion','conclusions','appendix','supplementary information')):
             flush();section=text.strip()
             if re.match(r'(?i)^(references|bibliography)$',section):scope='bibliography'
             elif re.match(r'(?i)^(appendix|supplementary)',section) or (heading and heading['number'][0].isalpha()):scope=heading['number'][0] if heading else 'appendix'
-            elif heading and scope not in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ':scope='main'
             begin('section');append(p,0,len(text));flush();continue
         if scope=='bibliography':
             begin('bibliography');append(p,0,len(text));flush();continue
@@ -88,9 +92,11 @@ def structural_units(passages):
             if m.start()>cursor:append(p,cursor,m.start())
             role=m['role'].lower();label=m['label'] or ''
             goal=label if m['goal_kind'] else None;goal_kind=m['goal_kind'].lower() if m['goal_kind'] else None
-            if role=='proof' and goal is None and current and current.role in MATH:
-                goal=current.label;goal_kind=current.role
-            begin(role,'' if role=='proof' else label,goal,goal_kind)
+            adjacent=current if role=='proof' and not m['goal_kind'] and current and current.role in MATH else None
+            if adjacent:
+                goal=adjacent.label;goal_kind=adjacent.role
+            unit=begin(role,'' if role=='proof' else label,goal,goal_kind)
+            if adjacent and p['page']-adjacent.page<=1:adjacent_goals.append((unit,adjacent))
             cursor=m.start()
             # Next source boundary is handled by the following match.
             following=next((n.start() for n in matches if n.start()>m.start()),len(text))
@@ -101,17 +107,19 @@ def structural_units(passages):
             append(p,0,len(text))
             if current and current.role=='proof' and QED.search(text):flush()
     flush()
-    for i,unit in enumerate(units):
+    for unit in units:
         token='|'.join(f'{p["passage_id"]}:{p["start"]}:{p["end"]}' for p in unit.parts)
         unit.id=hashlib.sha256((CHUNK_VERSION+unit.role+token).encode()).hexdigest()[:24]
         unit.incomplete=unit.role=='proof' and not QED.search(unit.text)
         if unit.role in MATH and unit.text.rstrip().endswith((':','the following')):
             diagnostics.append({'kind':'possibly_incomplete_statement','unit_id':unit.id,'message':'The statement ends before its result; inspect equation/layout continuation.','anchors':[a.model_dump() for a in unit.anchors()[:2]]})
+    for proof,result in adjacent_goals:
+        proof.goal_unit_id=result.id
     nested=[]
     for parent in units:
         if parent.role in ('bibliography','section','equation'):continue
         for part in parent.parts:
-            match=re.search(r'(?s)^(.{8,})\((\d{1,4}(?:\.\d+)*)\)\s*[,.;]?$',part['quote'])
+            match=EQUATION_END.fullmatch(part['quote'])
             if match and re.search(r'[=≤≥≜∑→]',match[1]):
                 identity=hashlib.sha256((parent.id+part['passage_id']+match[2]).encode()).hexdigest()[:24]
                 nested.append(Unit(identity,'equation',match[2],parent.section,parent.scope,[part.copy()]))

@@ -1,6 +1,6 @@
 import {useEffect,useMemo,useRef,useState,type DragEvent} from 'react';
 import {Background,Controls,Handle,MarkerType,MiniMap,Position,ReactFlow,ReactFlowProvider,useNodesState,useEdgesState,useReactFlow,type NodeProps,type Connection} from '@xyflow/react';
-import {ArrowUpRight,BookOpen,Check,ChevronRight,FileText,GripVertical,Lightbulb,Link2,Plus,Settings2,X} from 'lucide-react';
+import {ArrowUpRight,BookOpen,Check,ChevronRight,FileText,GripVertical,Lightbulb,Link2,Pencil,Plus,X} from 'lucide-react';
 import {api} from './api';
 import Modal from './Modal';
 import {MathPreview,MathText} from './MathText';
@@ -63,7 +63,7 @@ function ProjectMap({project,papers,onOpenPaper,onMembershipChanged,onEditProjec
     return papers.filter(p=>documentIds.has(p.id));
   },[active,map,papers]);
 
-  return <div className="project-overview"><div className="project-map-heading"><div><span className="eyebrow">PROJECT OVERVIEW</span><h2>{project.name}</h2><p>{project.description||'Connect papers and ideas, then follow them into the evidence.'}</p></div><div><button className="button" onClick={()=>setLibrary(v=>!v)}><BookOpen size={14}/>Add papers</button><button className="button" onClick={()=>{setDraft(emptyDraft);setModal('idea');}}><Plus size={14}/>Add idea</button><button className="icon-button" onClick={onEditProject} aria-label="Edit project"><Settings2 size={16}/></button></div></div>
+  return <div className="project-overview"><div className="project-map-heading"><div><span className="eyebrow">PROJECT OVERVIEW</span><h2>{project.name}</h2><p>{project.description||'Connect papers and ideas, then follow them into the evidence.'}</p></div><div><button className="button" onClick={()=>setLibrary(v=>!v)}><BookOpen size={14}/>Add papers</button><button className="button" onClick={()=>{setDraft(emptyDraft);setModal('idea');}}><Plus size={14}/>Add idea</button><button className="button" onClick={onEditProject}><Pencil size={14}/>Rename project</button></div></div>
     {error&&<div role="alert" className="alert error">{error}<button className="icon-button" aria-label="Dismiss map error" onClick={()=>setError('')}><X size={14}/></button></div>}
     <div className="project-map-tools"><span><span className="local-dot"/> {map?.nodes.filter(n=>n.kind==='paper').length??0} papers · {map?.nodes.filter(n=>n.kind==='idea').length??0} ideas</span><div><button className="text-button" disabled={(map?.nodes.length??0)<2} onClick={()=>{setEditEdge(null);setEdgeDraft({source:map?.nodes[0]?.id??'',target:map?.nodes[1]?.id??'',label:'related to',notes:''});setModal('edge');}}><Link2 size={13}/>Add connection</button><span>{saving?'Saving positions…':<><Check size={12}/>Positions saved</>}</span></div></div>
     <div className="project-map-body"><div className="project-map-canvas" onDragOver={e=>{e.preventDefault();e.dataTransfer.dropEffect='copy';}} onDrop={drop}>

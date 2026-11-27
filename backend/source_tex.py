@@ -15,7 +15,7 @@ from .models import Anchor, ExtractedEdge, Extraction
 from .source_math import ARXIV, atomic, detect_id, source_dir
 from .store import dump
 
-VERSION = 'tex-references-v1'
+VERSION = 'tex-references-v2'
 MAX_DOWNLOAD = 25 * 1024 * 1024
 MAX_UNPACKED = 64 * 1024 * 1024
 MAX_TEX = 4 * 1024 * 1024
@@ -105,12 +105,12 @@ def _document(content):
             ref = PurePosixPath(match[1])
             if ref.is_absolute() or '..' in ref.parts:
                 return '\n\n'
-            names = [PurePosixPath(root).parent / ref, PurePosixPath(name).parent / ref]
-            for candidate in names:
-                for path in (candidate.as_posix(), candidate.as_posix() + '.tex'):
-                    if path in files:
-                        return '\n' + expand(path, (*stack, name)) + '\n'
-            return '\n\n'
+            names = [PurePosixPath(root).parent / ref, PurePosixPath(name).parent / ref, ref]
+            paths = {path for candidate in names for path in (candidate.as_posix(), candidate.as_posix() + '.tex')
+                     if path in files}
+            if len(paths) > 1:
+                raise ValueError('Ambiguous TeX include path in the source archive')
+            return '\n' + expand(paths.pop(), (*stack, name)) + '\n' if paths else '\n\n'
 
         return INCLUDE.sub(include, text)
 

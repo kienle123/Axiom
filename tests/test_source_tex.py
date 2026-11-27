@@ -2,6 +2,7 @@ import io
 import tarfile
 
 import pymupdf
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.main import create_app
@@ -83,6 +84,31 @@ def test_multifile_archive_uses_only_included_text_and_skips_context_only():
     result = parse_tex(stream.getvalue())
     assert list(result['targets']) == ['lem:bound', 'thm:main']
     assert [use['label'] for use in result['uses']] == ['lem:bound']
+
+
+@pytest.mark.parametrize('ambiguous', [False, True])
+def test_nested_main_can_include_supplement_by_archive_root_path(ambiguous):
+    stream = io.BytesIO()
+    preamble, body = TEX.split(br'\begin{document}', 1)
+    supplement, _ = body.split(br'\end{document}', 1)
+    files = {
+        'paper/main.tex': preamble + br'\begin{document}\input{paper/supplement}\end{document}',
+        'paper/supplement.tex': supplement,
+    }
+    if ambiguous:
+        files['paper/paper/supplement.tex'] = b'Unrelated text.'
+    with tarfile.open(fileobj=stream, mode='w:gz') as archive:
+        for name, content in files.items():
+            header = tarfile.TarInfo(name)
+            header.size = len(content)
+            archive.addfile(header, io.BytesIO(content))
+    if ambiguous:
+        with pytest.raises(ValueError, match='Ambiguous TeX include'):
+            parse_tex(stream.getvalue())
+    else:
+        parsed = parse_tex(stream.getvalue())
+        assert set(parsed['targets']) == {'lem:bound', 'thm:main'}
+        assert [use['label'] for use in parsed['uses']] == ['lem:bound']
 
 
 def test_literal_reference_wrapper_resolves_but_redefinition_abstains():

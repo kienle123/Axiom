@@ -3,10 +3,13 @@ from functools import lru_cache
 import re
 import threading
 import importlib.metadata
+from .chunking import LABEL
 
 MODEL='en_core_web_sm'
-NLP_VERSION='spacy-rules-v2'
+NLP_VERSION='spacy-rules-v3'
 _LOCK=threading.RLock()
+_EQUATION_ABBREVIATION=re.compile(r'\b(?:eqs?|eqns?)\.$',re.I)
+_REFERENCE_NUMBER=re.compile(rf'^\(?{LABEL}\)?(?=[\s,.;:)]|$)',re.I)
 
 @lru_cache(maxsize=1)
 def engine():
@@ -32,7 +35,15 @@ def sentences(texts):
     with _LOCK:
         for doc in nlp.pipe(texts,batch_size=24,n_process=1):
             rows=[];matches=dependency(doc)
+            spans=[]
             for sentence in doc.sents:
+                # Keep the equation number with its cue when the PDF abbreviation
+                # is mistaken for the end of a sentence.
+                if spans and _EQUATION_ABBREVIATION.search(spans[-1].text.rstrip()) and _REFERENCE_NUMBER.match(sentence.text.lstrip()):
+                    spans[-1]=doc[spans[-1].start:sentence.end]
+                else:
+                    spans.append(sentence)
+            for sentence in spans:
                 text=sentence.text
                 rows.append({'start':sentence.start_char,'end':sentence.end_char,'text':text,
                     'negated':bool(re.search(r'\b(?:not|never|without|independent of|rather than|instead of)\b',text,re.I)),
