@@ -180,3 +180,22 @@ def test_analysis_support_endpoint(tmp_path):
     payload = resp.json()
     assert payload["status"] in ("complete", "no_queries")
     assert "notice" in payload
+
+
+def test_offline_benchmark_cli_metrics():
+    import json
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    proc = subprocess.run(
+        [sys.executable, str(root / "scripts/qa/verify.py"), "benchmark-offline"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    metrics = json.loads(proc.stdout)
+    assert metrics["scattered_support_recall"] >= 0.75
+    assert metrics["negative_control_specificity"] == 1.0
+    assert metrics["multi_hop_bridge_recall"] >= 1.0

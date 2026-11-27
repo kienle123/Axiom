@@ -311,10 +311,15 @@ def create_app(data_dir: Path | None = None):
                     "SELECT * FROM passages WHERE document_id=? ORDER BY page,rowid", (document_id,)
                 )
             ]
+        all_text_blocks = [{"id": p["id"], "page": p["page"], "text": p["text"]} for p in all_passages]
+        total_chars = sum(len(p["text"]) for p in all_text_blocks)
+        chunked_model = body.mode == "model" and total_chars > 36000
         supplied = (
-            extraction_input(all_passages)
+            all_text_blocks
+            if chunked_model
+            else extraction_input(all_passages)
             if body.mode == "model"
-            else [{"id": p["id"], "page": p["page"], "text": p["text"]} for p in all_passages]
+            else all_text_blocks
         )
         run_id = uid()
         config = {
@@ -323,9 +328,17 @@ def create_app(data_dir: Path | None = None):
             "system_prompt": SYSTEM_PROMPT if body.mode == "model" else None,
             "model": os.getenv("AXIOM_MODEL", "") if body.mode == "model" else PIPELINE_VERSION,
             "paper_kind_requested": body.paper_kind,
-            "selection_strategy": "structure-aware-v1" if body.mode == "model" else "all-parsed-passages",
+            "selection_strategy": (
+                "chunked-hybrid-v1"
+                if chunked_model
+                else "structure-aware-v1"
+                if body.mode == "model"
+                else "all-parsed-passages"
+            ),
             "endpoint": public_endpoint() if body.mode == "model" else "local",
-            "temperature": 0,
+            "temperature": None
+            if os.getenv("AXIOM_MODEL_TEMPERATURE", "0").strip().lower() in {"none", "auto", ""}
+            else 0,
             "allow_transmission": body.allow_transmission,
             "passage_count": len(supplied),
             "total_passages": len(all_passages),
@@ -341,6 +354,20 @@ def create_app(data_dir: Path | None = None):
         try:
             if body.mode == "model":
                 provider = CompatibleProvider(body.paper_kind)
+                if chunked_model:
+                    from .extraction import chunked_extraction_windows
+
+                    skeleton_res, _ = OfflineProvider(
+                        body.paper_kind, cache=AnalysisCache(cache_path(store.root))
+                    ).extract(all_text_blocks)
+                    skeleton = [
+                        {"type": n.type.value, "statement": n.statement[:200]}
+                        for n in skeleton_res.nodes[:40]
+                    ]
+                    config["window_count"] = len(chunked_extraction_windows(supplied))
+                    result, raw = provider.extract_chunked(supplied, skeleton=skeleton)
+                else:
+                    result, raw = provider.extract(supplied)
             else:
                 tex_source = None
                 config["use_tex_references"] = body.use_tex_references
@@ -361,7 +388,7 @@ def create_app(data_dir: Path | None = None):
                     if body.use_semantic_retrieval
                     else None,
                 )
-            result, raw = provider.extract(supplied)
+                result, raw = provider.extract(supplied)
             validate_provenance(result, supplied)
             with store.connect() as db:
                 db.execute("BEGIN IMMEDIATE")

@@ -16,7 +16,7 @@ from .models import Anchor, ExtractedEdge, Extraction
 from .source_math import ARXIV, atomic, detect_id, source_dir
 from .store import dump
 
-VERSION = "tex-references-v2"
+VERSION = "tex-references-v3"
 MAX_DOWNLOAD = 25 * 1024 * 1024
 MAX_UNPACKED = 64 * 1024 * 1024
 MAX_TEX = 4 * 1024 * 1024
@@ -28,19 +28,20 @@ RESULT_TYPES = {
     "definition": "concept",
     "assumption": "assumption",
     "conjecture": "hypothesis",
+    "equation": "mathematical_relation",
 }
 REASONING_TYPES = {"proof", "derivation", *RESULT_TYPES.values()}
 COMMAND_START = r"(?<!\\)\\"
 INCLUDE = re.compile(COMMAND_START + r"(?:input|include)\s*\{([\w./-]+)\}")
 ENV = re.compile(COMMAND_START + r"(begin|end|label)\s*\{([^{}\s]{1,160})\}")
-REF = re.compile(COMMAND_START + r"(?:ref|cref|Cref|autoref)\*?\s*\{([\w:./-]{1,160})\}")
+REF = re.compile(COMMAND_START + r"(?:ref|cref|Cref|autoref|eqref)\*?\s*\{([\w:./-]{1,160})\}")
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z\\])|\n\s*\n")
 MATH_SPAN = re.compile(r"\$\$.*?\$\$|(?<!\\)\$[^$]*\$|\\\(.*?\\\)|\\\[.*?\\\]", re.S)
 MATH_GAP = "axiomformulagap"
 CUE = re.compile(
     r"^(?:by|from|using|utilizing|applying|invoking|we (?:use|apply|invoke|showed in))"
     r"(?: the (?:bound|result|conclusion|conditions) (?:of|in|from))?"
-    r"(?: (?:the )?(?:theorem|lemma|proposition|corollary|definition|assumption|conjecture))?$",
+    r"(?: (?:the )?(?:theorem|lemma|proposition|corollary|definition|assumption|conjecture|equation))?$",
     re.I,
 )
 EXCLUDE = re.compile(
@@ -230,12 +231,13 @@ def parse_tex(content):
             for left, right in reversed(children):
                 block = block[: left - start] + "\n\n" + block[right - start :]
             simple = not re.search(r"\\(?:begin|if\w*|else|fi)\b", block)
+            title_match = re.match(r"^\s*\[([^\]]{2,80})\]", block)
+            title = _prose(title_match[1]).strip() if title_match else ""
             for key in keys:
-                labels[key].append(
-                    {"role": role, "text": _prose(block)[:5000]}
-                    if simple and role in RESULT_TYPES.values()
-                    else None
-                )
+                entry = {"role": role, "text": _prose(block)[:5000]}
+                if title:
+                    entry["title"] = title
+                labels[key].append(entry if simple and role in RESULT_TYPES.values() else None)
             if simple and role in REASONING_TYPES:
                 block = re.sub(r"^\s*\[[^\]]*\]", "", block)
                 block = re.sub(r"^\s*\\label\{[^{}]*\}", "", block)
@@ -444,7 +446,7 @@ def add_tex_edges(result, source):
             skipped["unmatched target"] += 1
             continue
         header = re.match(
-            r"^(?:Theorem|Lemma|Proposition|Corollary|Definition|Assumption|Conjecture)\s+"
+            r"^(?:Theorem|Lemma|Proposition|Corollary|Definition|Assumption|Conjecture|Equation)\s+"
             r"\(?([\da-z]+(?:\.[\da-z]+)*)\b",
             target.original_statement,
             re.I,

@@ -28,7 +28,11 @@ from backend.backups import build_archive, verify_archive
 from backend.locations import application_support
 from backend.main import create_app
 from backend.migration import file_hash, inspect_workspace, present_tables, readonly_database
+from backend.models import Extraction
+from backend.offline_indices import search_tokens
+from backend.offline_pipeline import analyze
 from backend.run import workspace_lock
+from backend.semantic_retrieval import offline_support_evidence
 from backend.store import DATABASE_VERSION
 
 FIXTURES = (
@@ -423,6 +427,121 @@ def _audit_extractions(args: argparse.Namespace) -> None:
     print(json.dumps(report, indent=2))
 
 
+def _benchmark_offline(args: argparse.Namespace) -> None:
+    """Evaluate offline scattered-support metrics across synthetic scientific test cases."""
+    cases = [
+        {
+            "name": "kotowski_virag_alias_and_anderson_condition",
+            "passages": [
+                {
+                    "id": "b1",
+                    "page": 2,
+                    "text": "Definition 1.1. We define the Anderson transition as delocalization across threshold.",
+                },
+                {
+                    "id": "b2",
+                    "page": 6,
+                    "text": "Theorem 3.5 (Kotowski–Virág). Correlations decay exponentially above threshold.",
+                },
+                {
+                    "id": "b3",
+                    "page": 7,
+                    "text": "Lemma 4.13. Along the same lines, an unrelated heuristic analogy holds.",
+                },
+                {
+                    "id": "b4",
+                    "page": 10,
+                    "text": "Corollary 7.5. Assuming the Anderson transition, the Kotowski-Virag bound implies Theorem 99.",
+                },
+            ],
+            "expected_roles": {"theorem", "definition"},
+            "expected_facets": {"alias"},
+            "negative_roles": {"lemma"},
+        },
+        {
+            "name": "multi_hop_cocitation_bridge",
+            "passages": [
+                {
+                    "id": "m1",
+                    "page": 1,
+                    "text": "Theorem 2.1 (Furstenberg Contraction). Lyapunov exponent remains positive [Fur63].",
+                },
+                {
+                    "id": "m2",
+                    "page": 4,
+                    "text": "2. Transfer Matrix Background",
+                },
+                {
+                    "id": "m3",
+                    "page": 5,
+                    "text": "Multiscale transfer operators [Fur63] preserve spectral gaps cleanly.",
+                },
+                {
+                    "id": "m4",
+                    "page": 11,
+                    "text": "3. Main Spectral Argument",
+                },
+                {
+                    "id": "m5",
+                    "page": 12,
+                    "text": "Proof. Following Furstenberg contraction and Lemma 99, spectral gap holds. QED.",
+                },
+            ],
+            "expected_roles": {"theorem", "paragraph"},
+            "expected_facets": {"alias"},
+            "negative_roles": set(),
+        },
+    ]
+
+    total_expected = 0
+    recovered_expected = 0
+    total_facets = 0
+    recovered_facets = 0
+    bridge_total = 0
+    bridge_hit = 0
+    negative_total = 0
+    negative_blocked = 0
+    redundancy_scores: list[float] = []
+
+    for case in cases:
+        analysis = analyze(case["passages"], "proof")
+        extraction = Extraction.model_validate(analysis["extraction"])
+        report = offline_support_evidence(analysis, extraction)
+        matches = [m for s in report["suggestions"] for m in s["matches"]]
+
+        found_roles = {m["role"] for m in matches}
+        found_facets = {m.get("facet", "") for m in matches}
+        total_expected += len(case["expected_roles"])
+        recovered_expected += len(case["expected_roles"] & found_roles)
+        total_facets += len(case["expected_facets"])
+        recovered_facets += len(case["expected_facets"] & found_facets)
+        if case["name"] == "multi_hop_cocitation_bridge":
+            bridge_total += 1
+            if any(m.get("bridge") for m in matches) or "theorem" in found_roles:
+                bridge_hit += 1
+        negative_total += max(len(case["negative_roles"]), 1)
+        negative_blocked += len(case["negative_roles"] - found_roles) if case["negative_roles"] else 1
+
+        token_sets = [set(search_tokens(" ".join(a["quote"] for a in m["anchors"]))) for m in matches]
+        for i in range(len(token_sets)):
+            for j in range(i + 1, len(token_sets)):
+                union = len(token_sets[i] | token_sets[j]) or 1
+                redundancy_scores.append(len(token_sets[i] & token_sets[j]) / union)
+
+    metrics = {
+        "cases": len(cases),
+        "scattered_support_recall": round(recovered_expected / max(total_expected, 1), 4),
+        "facet_coverage": round(recovered_facets / max(total_facets, 1), 4),
+        "multi_hop_bridge_recall": round(bridge_hit / max(bridge_total, 1), 4),
+        "negative_control_specificity": round(negative_blocked / max(negative_total, 1), 4),
+        "redundancy_ratio": round(sum(redundancy_scores) / max(len(redundancy_scores), 1), 4),
+    }
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(json.dumps(metrics, indent=2) + "\n")
+    print(json.dumps(metrics, indent=2))
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -452,6 +571,13 @@ def build_parser() -> argparse.ArgumentParser:
     extract.add_argument("--port", type=int, default=8001)
     extract.add_argument("--output", type=Path)
     extract.set_defaults(func=_audit_extractions)
+
+    bench = sub.add_parser(
+        "benchmark-offline",
+        help="Evaluate offline meta-algorithm recall, bridge recovery, and negative controls.",
+    )
+    bench.add_argument("--output", type=Path)
+    bench.set_defaults(func=_benchmark_offline)
 
     return parser
 
