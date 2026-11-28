@@ -372,11 +372,11 @@ export default function KnowledgeGraph({
               Deleted
             </button>
           </div>
-          {dock.graphMode === 'all' && dock.viewCount > 100 && (
+          {dock.graphMode === 'all' && dock.viewCount > 250 && (
             <>
               <span className="dock-divider" aria-hidden="true" />
               <button type="button" className="dock-extra-btn" onClick={dock.onToggleShowAll}>
-                {dock.showAll ? 'First 100' : `Show all ${dock.viewCount}`}
+                {dock.showAll ? 'First 250' : `Show all ${dock.viewCount}`}
               </button>
             </>
           )}

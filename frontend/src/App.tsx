@@ -262,7 +262,7 @@ export default function App() {
     let ns = showProvenance || !scientific.length ? filtered : scientific;
     const scope =
       graphMode === 'overview' && !query && kind === 'all' && status === 'all' && !showProvenance
-        ? overviewIds(paperGraph)
+        ? overviewIds(paperGraph, 24)
         : traceRoot && graphMode === 'prerequisites'
           ? traceIds(paperGraph, traceRoot, 'prerequisites')
           : traceRoot && graphMode === 'consequences'
@@ -274,8 +274,26 @@ export default function App() {
                 ])
               : null;
     if (scope) ns = ns.filter((n) => scope.has(n.id) || (showProvenance && n.type === 'source'));
-    const limit = scope ? ns.length : showAll ? ns.length : 100;
+    const limit = scope ? ns.length : showAll ? ns.length : 250;
     let visible = ns.slice(0, limit);
+    if (!scope && !showAll && ns.length > limit) {
+      const visibleIds = new Set(visible.map((n) => n.id));
+      const allowedIds = new Set(ns.map((n) => n.id));
+      const formalTargets: GraphNode[] = [];
+      for (const e of paperGraph.edges) {
+        if (e.type !== 'derived_from') continue;
+        if (visibleIds.has(e.source) && !visibleIds.has(e.target) && allowedIds.has(e.target)) {
+          const targetNode = ns.find((n) => n.id === e.target);
+          if (targetNode) {
+            formalTargets.push(targetNode);
+            visibleIds.add(targetNode.id);
+          }
+        }
+      }
+      if (formalTargets.length) {
+        visible = [...visible, ...formalTargets];
+      }
+    }
     if (selected && ns.some((n) => n.id === selected.id) && !visible.some((n) => n.id === selected.id)) {
       visible = [...visible.slice(0, limit - 1), selected];
     }

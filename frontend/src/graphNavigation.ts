@@ -112,21 +112,48 @@ export function overviewIds(graph: Graph, limit = 12): Set<string> {
       return d ? [d.input] : [];
     }),
   );
+  const terminalResults = results.filter((n) => !used.has(n.id));
+  const otherResults = results.filter((n) => used.has(n.id));
   const terminal = nodes.filter(
     (n) =>
       !used.has(n.id) &&
       !['proof', 'derivation', 'assumption', 'concept', 'method', 'model'].includes(n.type),
   );
-  for (const node of [...results, ...terminal, ...nodes]) {
-    if (ids.size >= Math.min(6, limit)) break;
-    ids.add(node.id);
+  const seedLimit = Math.min(limit, limit <= 6 ? limit : Math.max(6, Math.floor(limit * 0.42)));
+  const orderedSeeds: GraphNode[] = [];
+  for (const node of [...terminalResults, ...otherResults, ...terminal, ...nodes]) {
+    if (ids.size >= seedLimit) break;
+    if (!ids.has(node.id)) {
+      ids.add(node.id);
+      orderedSeeds.push(node);
+    }
   }
-  // Include direct arguments after reserving room for the results themselves.
-  const selected = new Set(ids);
-  for (const e of graph.edges) {
-    const d = dependency(e);
-    if (d && selected.has(d.result) && ids.size < limit && nodes.some((n) => n.id === d.input))
-      ids.add(d.input);
+  const edgePriority = (e: GraphEdge): number => {
+    const rationale = (e.rationale || '').toLowerCase();
+    if (e.type === 'derived_from' && rationale.includes('formal')) return 0;
+    if (e.origin !== 'scattered_support' && (e.type === 'derived_from' || e.type === 'proved_by')) return 1;
+    if (e.origin !== 'scattered_support') return 2;
+    return 3;
+  };
+  const validNodeIds = new Set(nodes.map((n) => n.id));
+  const queues = orderedSeeds.map((seed) => {
+    const incoming = graph.edges
+      .map((e) => ({ edge: e, d: dependency(e) }))
+      .filter(({ d }) => d && d.result === seed.id && validNodeIds.has(d.input))
+      .sort((a, b) => edgePriority(a.edge) - edgePriority(b.edge));
+    return incoming.map(({ d }) => d!.input);
+  });
+  // Add direct arguments round-robin so every headline theorem retains its formal version and core proof.
+  let progress = true;
+  while (ids.size < limit && progress) {
+    progress = false;
+    for (const queue of queues) {
+      while (queue.length && ids.has(queue[0])) queue.shift();
+      if (queue.length && ids.size < limit) {
+        ids.add(queue.shift()!);
+        progress = true;
+      }
+    }
   }
   return ids;
 }

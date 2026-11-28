@@ -75,3 +75,20 @@ test('node query matcher checks name, statement, type, concepts, and page',()=>{
  assert.equal(matchesNodeQuery(item,'Theorem 3.9',22,'p.22'),true);
  assert.equal(matchesNodeQuery(item,'Theorem 3.9',22,'quantum'),true);
 });
+test('overview prioritizes formal theorem links round-robin so every headline theorem connects to its formal statement',()=>{
+ const main=Array.from({length:9},(_,i)=>node(`thm-${i+1}`,'theorem'));
+ const filler=Array.from({length:140},(_,i)=>node(`lem-${i}`,'lemma'));
+ const formal=Array.from({length:9},(_,i)=>node(`thm-f-${i+1}`,'theorem'));
+ const edges=[
+  ...main.flatMap((m,i)=>[
+   edge(m.id,filler[i].id,'requires',{rationale:'Earlier helper lemma'}),
+   edge(m.id,filler[20+i].id,'requires',{origin:'scattered_support',rationale:'Suggested by offline scattered-support retrieval'}),
+   edge(m.id,formal[i].id,'derived_from',{rationale:'Result header explicitly points to its formal or proved statement'}),
+  ]),
+ ];
+ const ids=overviewIds({nodes:[...main,...filler,...formal],edges},24);
+ for(let i=1;i<=9;i++){
+  assert.ok(ids.has(`thm-${i}`),`missing main theorem ${i}`);
+  assert.ok(ids.has(`thm-f-${i}`),`missing formal version ${i}`);
+ }
+});
