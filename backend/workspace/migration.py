@@ -8,7 +8,7 @@ import uuid
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from ..core.store import ALL_TABLES, DATABASE_VERSION, Store, now
+from ..core.store import ALL_TABLES, DATABASE_VERSION, Store, now, validated_table
 
 TABLES = ALL_TABLES
 
@@ -21,7 +21,8 @@ def present_tables(db):
 def workspace_counts(root: Path):
     with readonly_database(root / "knowledge.sqlite") as db:
         return {
-            table: db.execute(f"SELECT count(*) FROM {table}").fetchone()[0] for table in present_tables(db)
+            table: db.execute(f"SELECT count(*) FROM {validated_table(table)}").fetchone()[0]
+            for table in present_tables(db)
         }
 
 
@@ -64,7 +65,8 @@ def inspect_workspace(root: Path):
         if db.execute("PRAGMA user_version").fetchone()[0] not in range(1, DATABASE_VERSION + 1):
             raise RuntimeError(f"Migration only supports workspace schemas 1 through {DATABASE_VERSION}")
         counts = {
-            table: db.execute(f"SELECT count(*) FROM {table}").fetchone()[0] for table in present_tables(db)
+            table: db.execute(f"SELECT count(*) FROM {validated_table(table)}").fetchone()[0]
+            for table in present_tables(db)
         }
         for doc_id, expected in db.execute("SELECT id,sha256 FROM documents"):
             if str(uuid.UUID(doc_id)) != doc_id:

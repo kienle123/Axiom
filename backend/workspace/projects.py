@@ -6,7 +6,7 @@ from fastapi import HTTPException
 from pydantic import Field
 
 from ..core.models import StrictModel
-from ..core.store import now, revision, uid
+from ..core.store import now, revision, uid, validated_table
 
 
 class ProjectInput(StrictModel):
@@ -49,7 +49,8 @@ class MapEdgeEdit(StrictModel):
 
 def register_projects(app, store):
     def require(db, table, identity):
-        row = db.execute(f"SELECT * FROM {table} WHERE id=?", (identity,)).fetchone()
+        table_name = validated_table(table)
+        row = db.execute(f"SELECT * FROM {table_name} WHERE id=?", (identity,)).fetchone()
         if not row:
             raise HTTPException(404, "Record not found")
         return dict(row)

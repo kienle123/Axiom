@@ -109,11 +109,13 @@ export function PaperTopBar({
           <span>Quick jump…</span>
           <kbd>⌘K</kbd>
         </button>
-        {paper.metadata.zotero_sources?.map((s) => (
-          <a className="text-button zotero-top-link" key={s.url + s.attachment_url} href={s.url}>
-            Zotero
-          </a>
-        ))}
+        {paper.metadata.zotero_sources
+          ?.filter((s) => /^zotero:\/\/select\//i.test(s.url))
+          .map((s) => (
+            <a className="text-button zotero-top-link" key={s.url + s.attachment_url} href={s.url}>
+              Zotero
+            </a>
+          ))}
         <button className="icon-button" title="References" aria-label="References" onClick={onOpenCitations}>
           <BookOpen size={16} />
         </button>

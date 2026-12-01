@@ -28,6 +28,7 @@ class LlmConfig(_StrictModel):
     request_timeout_seconds: int = Field(ge=1)
     input_char_budget: int = Field(ge=1000)
     chunk_window_max_chars: int = Field(ge=1000)
+    max_chunk_windows: int = Field(ge=1)
     max_nodes_per_call: int = Field(ge=1)
     max_edges_per_call: int = Field(ge=1)
     max_merged_nodes: int = Field(ge=1)

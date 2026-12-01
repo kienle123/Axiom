@@ -5,6 +5,7 @@ import sqlite3
 import threading
 from collections import OrderedDict
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 import pymupdf
@@ -26,7 +27,7 @@ from .core.models import (
     validate_relationship_roles,
 )
 from .core.parsing import normalize, parse_pdf
-from .core.store import ALL_TABLES, DATABASE_VERSION, Store, dump, now, revision, uid
+from .core.store import ALL_TABLES, DATABASE_VERSION, Store, dump, now, revision, uid, validated_table
 from .extraction.duplicates import (
     existing_relationships,
     node_signature,
@@ -66,10 +67,24 @@ from .workspace.graph_editing import (
 from .workspace.projects import register_projects
 
 ROOT = Path(__file__).resolve().parents[1]
+_MAX_NON_MULTIPART_BODY = 2 * 1024 * 1024
+_APP_CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; "
+    "object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+)
 
 
-def create_app(data_dir: Path | None = None):
-    app = FastAPI(title="Axiom local research workspace", version="0.1.0")
+def create_app(data_dir: Path | None = None, *, allow_test_host: bool | None = None):
+    test_host_allowed = ("PYTEST_CURRENT_TEST" in os.environ) if allow_test_host is None else allow_test_host
+    docs_enabled = os.getenv("AXIOM_ENABLE_DOCS", "").strip().lower() in {"1", "true", "yes"}
+    app = FastAPI(
+        title="Axiom local research workspace",
+        version="0.1.0",
+        docs_url="/docs" if docs_enabled else None,
+        redoc_url="/redoc" if docs_enabled else None,
+        openapi_url="/openapi.json" if docs_enabled else None,
+    )
     store = Store(data_directory(data_dir))
     app.state.store = store
     page_cache: OrderedDict[tuple[str, int], bytes] = OrderedDict()
@@ -78,22 +93,55 @@ def create_app(data_dir: Path | None = None):
 
     @app.middleware("http")
     async def local_only(request: Request, call_next):
-        # Loopback binding plus Host/Origin checks guard the unauthenticated local API.
+        # Loopback binding plus strict Host/Origin/Fetch-Metadata checks guard the local API.
         host = request.url.hostname
-        if host not in {"127.0.0.1", "localhost", "::1", "testserver"}:
+        allowed_hosts = {"127.0.0.1", "localhost", "::1"}
+        if test_host_allowed:
+            allowed_hosts.add("testserver")
+        if host not in allowed_hosts:
             return JSONResponse({"detail": "This app only serves local hosts"}, status_code=403)
+        if request.url.path.startswith("/api/"):
+            sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+            if sec_fetch_site and sec_fetch_site not in {"same-origin", "none"}:
+                return JSONResponse({"detail": "Cross-site requests are disabled"}, status_code=403)
         origin = request.headers.get("origin")
         if origin:
-            from urllib.parse import urlsplit
-
-            if urlsplit(origin).netloc != request.headers.get("host"):
+            parsed = urlsplit(origin)
+            if parsed.scheme != request.url.scheme or parsed.netloc != request.headers.get("host"):
                 return JSONResponse({"detail": "Cross-origin requests are disabled"}, status_code=403)
+        elif (
+            not test_host_allowed
+            and request.method in {"POST", "PUT", "PATCH", "DELETE"}
+            and request.url.path.startswith("/api/")
+        ):
+            return JSONResponse({"detail": "Missing Origin header"}, status_code=403)
+
+        content_type = (request.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+        if request.method in {"POST", "PUT", "PATCH"} and content_type != "multipart/form-data":
+            raw_len = request.headers.get("content-length")
+            if raw_len:
+                try:
+                    if int(raw_len) > _MAX_NON_MULTIPART_BODY:
+                        return JSONResponse({"detail": "Request body exceeds 2 MB limit"}, status_code=413)
+                except ValueError:
+                    return JSONResponse({"detail": "Invalid Content-Length header"}, status_code=400)
+            body = await request.body()
+            if len(body) > _MAX_NON_MULTIPART_BODY:
+                return JSONResponse({"detail": "Request body exceeds 2 MB limit"}, status_code=413)
+
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+        response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=()"
+        response.headers.setdefault("Content-Security-Policy", _APP_CSP)
         return response
 
     def require(db, table, entity):
-        row = db.execute(f"SELECT * FROM {table} WHERE id=?", (entity,)).fetchone()
+        table_name = validated_table(table)
+        row = db.execute(f"SELECT * FROM {table_name} WHERE id=?", (entity,)).fetchone()
         if row is None:
             raise HTTPException(404, "Record not found")
         return dict(row)
@@ -158,6 +206,7 @@ def create_app(data_dir: Path | None = None):
                 return document_json(db, existing)
             path = store.root / "documents" / f"{doc_id}.pdf"
             path.write_bytes(content)
+            path.chmod(0o600)
             db.execute(
                 "INSERT INTO documents VALUES (?,?,?,?,?,?,?,?,?)",
                 (
@@ -258,7 +307,14 @@ def create_app(data_dir: Path | None = None):
     def pdf(document_id: str):
         with store.connect() as db:
             doc = require(db, "documents", document_id)
-        return FileResponse(store.root / "documents" / f"{doc['id']}.pdf", media_type="application/pdf")
+        return FileResponse(
+            store.root / "documents" / f"{doc['id']}.pdf",
+            media_type="application/pdf",
+            headers={
+                "Content-Security-Policy": "sandbox",
+                "Content-Disposition": 'inline; filename="document.pdf"',
+            },
+        )
 
     @app.get("/api/documents/{document_id}/passages")
     def passages(document_id: str):
@@ -798,7 +854,7 @@ def create_app(data_dir: Path | None = None):
                             422, f"This type conflicts with an existing {edge['type']} connection: {exc}"
                         ) from exc
             version = row["version"] + 1
-            table = "proposals" if pending else "nodes"
+            table = validated_table("proposals" if pending else "nodes")
             db.execute(f"UPDATE {table} SET payload=?,version=? WHERE id=?", (dump(after), version, node_id))
             revision(
                 db,
@@ -874,7 +930,8 @@ def create_app(data_dir: Path | None = None):
                 "schema_version": "3.0",
                 "exported_at": now(),
                 "tables": {
-                    table: [dict(r) for r in db.execute(f"SELECT * FROM {table}")] for table in ALL_TABLES
+                    table: [dict(r) for r in db.execute(f"SELECT * FROM {validated_table(table)}")]
+                    for table in ALL_TABLES
                 },
                 "documents_included": False,
                 "source_math_files_included": False,

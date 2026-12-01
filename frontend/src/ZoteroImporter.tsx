@@ -420,10 +420,12 @@ export default function ZoteroImporter({
                         </small>
                       </span>
                     </label>
-                    <a className="text-button" href={item.url} title="Open in Zotero">
-                      <ArrowUpRight size={16} />
-                      <span className="sr-only">Open in Zotero</span>
-                    </a>
+                    {/^zotero:\/\/select\//i.test(item.url) && (
+                      <a className="text-button" href={item.url} title="Open in Zotero">
+                        <ArrowUpRight size={16} />
+                        <span className="sr-only">Open in Zotero</span>
+                      </a>
+                    )}
                   </div>
                   {selected[item.key] && (
                     <div className="zotero-attachment">

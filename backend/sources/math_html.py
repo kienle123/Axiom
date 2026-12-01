@@ -83,6 +83,8 @@ def atomic(path, content):
 
 def download_source(arxiv_id):
     # A fixed official origin and exact version prevent arbitrary URL/SSRF requests.
+    if not re.fullmatch(r"(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?/\d{7})v[1-9]\d*", arxiv_id or "", re.I):
+        raise ValueError("Invalid versioned arXiv identifier")
     url = "https://arxiv.org/html/" + arxiv_id
     try:
         with httpx.Client(trust_env=False, timeout=40, follow_redirects=False) as client:
@@ -406,11 +408,12 @@ def register_source_math(app, store):
                     raise HTTPException(409, "A claim changed; no formatting was saved")
                 before = json.loads(row["payload"])
                 after = p["knowledge"]
-                assert (
-                    before["anchors"] == after["anchors"]
-                    and before["original_statement"] == after["original_statement"]
-                    and before["evaluations"] == after["evaluations"]
-                )
+                if (
+                    before["anchors"] != after["anchors"]
+                    or before["original_statement"] != after["original_statement"]
+                    or before["evaluations"] != after["evaluations"]
+                ):
+                    raise HTTPException(409, "Provenance immutability check failed; no formatting was saved")
                 db.execute("UPDATE proposals SET payload=?,version=version+1 WHERE id=?", (dump(after), key))
                 revision(
                     db,

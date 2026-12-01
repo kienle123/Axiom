@@ -139,13 +139,24 @@ REQUIRED_INDEXES = frozenset(
         "project_documents_document",
     }
 )
+ALL_TABLES_SET = frozenset(ALL_TABLES)
+
+
+def validated_table(table: str, allowed: frozenset[str] = ALL_TABLES_SET) -> str:
+    """Validate SQLite table names against an allowlist before SQL interpolation."""
+    if table not in allowed:
+        raise ValueError(f"Disallowed SQL table name: {table}")
+    return table
 
 
 class Store:
     def __init__(self, root: Path):
         self.root = root
-        root.mkdir(parents=True, exist_ok=True)
-        (root / "documents").mkdir(exist_ok=True)
+        root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        root.chmod(0o700)
+        documents_dir = root / "documents"
+        documents_dir.mkdir(exist_ok=True, mode=0o700)
+        documents_dir.chmod(0o700)
         with self.connect() as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if version not in (0, 1, 2, DATABASE_VERSION):
@@ -176,6 +187,13 @@ class Store:
                 existing = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='index'")}
                 if not REQUIRED_INDEXES <= existing:
                     db.executescript(INDEX_DDL)
+        for name in ("knowledge.sqlite", "knowledge.sqlite-wal", "knowledge.sqlite-shm"):
+            db_file = root / name
+            if not db_file.is_symlink() and db_file.is_file():
+                db_file.chmod(0o600)
+        for pdf_file in documents_dir.glob("*.pdf"):
+            if not pdf_file.is_symlink() and pdf_file.is_file():
+                pdf_file.chmod(0o600)
 
     def recover_interrupted_runs(self):
         """Called only by the runner after taking the exclusive workspace lock."""

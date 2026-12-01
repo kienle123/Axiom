@@ -86,12 +86,9 @@ def discard_superseded_extractions(db, document_id):
                 provenance.add(row["run_id"])
             else:
                 discarded.append((row["id"],))
-    for table, key in (
-        ("revisions", "entity_id"),
-        ("graph_customizations", "entity_id"),
-        ("proposals", "id"),
-    ):
-        db.executemany(f"DELETE FROM {table} WHERE {key}=?", discarded)
+    db.executemany("DELETE FROM revisions WHERE entity_id=?", discarded)
+    db.executemany("DELETE FROM graph_customizations WHERE entity_id=?", discarded)
+    db.executemany("DELETE FROM proposals WHERE id=?", discarded)
 
     deleted_runs = set(superseded) - provenance
     db.executemany("DELETE FROM runs WHERE id=?", [(key,) for key in deleted_runs])

@@ -142,9 +142,13 @@ export default function SourceMath({
         <>
           <p>
             <CheckCircle2 size={14} />{' '}
-            <a href={data.source!.url} target="_blank" rel="noreferrer">
-              arXiv:{data.arxiv_id}
-            </a>{' '}
+            {/^https:\/\/arxiv\.org\//i.test(data.source!.url) ? (
+              <a href={data.source!.url} target="_blank" rel="noreferrer">
+                arXiv:{data.arxiv_id}
+              </a>
+            ) : (
+              <span>arXiv:{data.arxiv_id}</span>
+            )}{' '}
             · {data.source!.unit_count} source units · {data.source!.math_count} math expressions
           </p>
           <p className="subtle">

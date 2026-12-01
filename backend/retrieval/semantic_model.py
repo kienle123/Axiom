@@ -94,10 +94,19 @@ def install_model(directory):
     if not status["supported"]:
         raise SemanticUnavailable("MiniLM requires a supported CPU and the Axiom ONNX runtime dependencies.")
     asset = architecture_asset()
+    from urllib.parse import urljoin, urlsplit
+
+    def is_allowed_hf_url(candidate: str) -> bool:
+        parts = urlsplit(candidate)
+        host = (parts.hostname or "").lower()
+        return parts.scheme == "https" and (
+            host in {"huggingface.co", "hf.co"} or host.endswith((".huggingface.co", ".hf.co"))
+        )
+
     with _SETUP_LOCK:
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         # Hugging Face may redirect its fixed artifact URLs to its CDN.
-        with httpx.Client(follow_redirects=True, timeout=45, trust_env=False) as client:
+        with httpx.Client(follow_redirects=False, timeout=45, trust_env=False) as client:
             for file in (TOKENIZER, asset):
                 if file.valid(directory):
                     continue
@@ -110,14 +119,31 @@ def install_model(directory):
                         dir=directory, prefix=".download-", delete=False
                     ) as target:
                         temp = Path(target.name)
-                        with client.stream("GET", url) as response:
-                            response.raise_for_status()
-                            for block in response.iter_bytes(1 << 18):
-                                size += len(block)
-                                if size > file.size:
-                                    raise SemanticUnavailable("MiniLM download exceeded its expected size.")
-                                digest.update(block)
-                                target.write(block)
+                        hop_url = url
+                        for _ in range(5):
+                            if not is_allowed_hf_url(hop_url):
+                                raise SemanticUnavailable(
+                                    "Blocked unsafe redirect host during MiniLM download."
+                                )
+                            with client.stream("GET", hop_url) as response:
+                                if response.status_code in (301, 302, 303, 307, 308):
+                                    location = response.headers.get("location", "")
+                                    if not location:
+                                        raise SemanticUnavailable("Empty redirect during MiniLM download.")
+                                    hop_url = urljoin(hop_url, location)
+                                    continue
+                                response.raise_for_status()
+                                for block in response.iter_bytes(1 << 18):
+                                    size += len(block)
+                                    if size > file.size:
+                                        raise SemanticUnavailable(
+                                            "MiniLM download exceeded its expected size."
+                                        )
+                                    digest.update(block)
+                                    target.write(block)
+                                break
+                        else:
+                            raise SemanticUnavailable("Too many redirects during MiniLM download.")
                     if size != file.size or digest.hexdigest() != file.sha256:
                         raise SemanticUnavailable("MiniLM download did not match the published artifact.")
                     temp.replace(directory / file.name)

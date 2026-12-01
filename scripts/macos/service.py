@@ -13,6 +13,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -95,9 +96,11 @@ def execute(arguments, *, check=True, cwd=None):
 
 def atomic_write(path: Path, content: bytes):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    fd, temp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    temporary = Path(temp_name)
     try:
-        temporary.write_bytes(content)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(content)
         temporary.chmod(0o600)
         temporary.replace(path)
     finally:

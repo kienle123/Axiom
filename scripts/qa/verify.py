@@ -306,7 +306,12 @@ def _verify_install(args: argparse.Namespace) -> None:
                     f"Release frontend asset mismatch: {rel}"
                 )
 
-    with httpx.Client(base_url=args.url, trust_env=False, timeout=60) as client:
+    with httpx.Client(
+        base_url=args.url,
+        headers={"Origin": args.url},
+        trust_env=False,
+        timeout=60,
+    ) as client:
         health_resp = client.get("/api/health")
         health_resp.raise_for_status()
         health = health_resp.json()
@@ -388,7 +393,13 @@ def _audit_extractions(args: argparse.Namespace) -> None:
     state = json.loads(state_file.read_text()) if state_file.exists() else {"port": args.port}
     port = args.port or state.get("port", 8001)
     report = []
-    with httpx.Client(base_url=f"http://127.0.0.1:{port}", trust_env=False, timeout=180) as client:
+    base_url = f"http://127.0.0.1:{port}"
+    with httpx.Client(
+        base_url=base_url,
+        headers={"Origin": base_url},
+        trust_env=False,
+        timeout=180,
+    ) as client:
         health = client.get("/api/health").json()
         data_dir = Path(health["data_dir"]).resolve()
         if "workspace" in state:

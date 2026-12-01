@@ -1,6 +1,7 @@
 """Read-only Zotero desktop integration. All requests stay on a fixed loopback endpoint."""
 
 import json
+import os
 import re
 import stat
 from pathlib import Path
@@ -56,8 +57,10 @@ def pdf_attachment(row):
 
 
 class ZoteroClient:
-    def __init__(self, transport=None):
+    def __init__(self, transport=None, allowed_roots: list[Path] | None = None):
         self.server_id = None
+        self.transport = transport
+        self.allowed_roots = allowed_roots
         self.client = httpx.Client(
             base_url=BASE_URL,
             trust_env=False,
@@ -130,24 +133,46 @@ class ZoteroClient:
         ):
             raise HTTPException(422, "This attachment has no local PDF. Download it in Zotero, then retry.")
         path = Path(unquote(url.path))
-        if not path.is_absolute() or path.suffix.lower() != ".pdf":
+        if not path.is_absolute() or ".." in path.parts or path.suffix.lower() != ".pdf":
             raise HTTPException(422, "Zotero did not provide a local PDF file")
-        try:
-            with path.open("rb") as handle:
-                import os
+        if path.is_symlink():
+            raise HTTPException(422, "Symlinked Zotero PDF attachments are not supported")
 
+        env_roots = os.getenv("AXIOM_ZOTERO_ALLOWED_ROOTS", "").strip()
+        if self.allowed_roots is not None:
+            roots = self.allowed_roots
+        elif env_roots:
+            roots = [Path(entry).expanduser() for entry in env_roots.split(os.pathsep) if entry.strip()]
+        elif self.transport is None:
+            roots = [Path.home() / "Zotero"]
+        else:
+            roots = None
+
+        try:
+            resolved_path = path.resolve()
+            if roots is not None and not any(resolved_path.is_relative_to(r.resolve()) for r in roots):
+                raise HTTPException(
+                    422, "Zotero attachment path is outside the allowed Zotero library directory"
+                )
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(path, flags)
+            with os.fdopen(fd, "rb") as handle:
                 info = os.fstat(handle.fileno())
                 if not stat.S_ISREG(info.st_mode):
                     raise HTTPException(422, "The attachment is not a regular PDF file")
                 if info.st_size > MAX_PDF:
                     raise HTTPException(413, "PDFs must be 25 MB or smaller")
                 content = handle.read(MAX_PDF + 1)
+        except HTTPException:
+            raise
         except (OSError, ValueError) as exc:
             raise HTTPException(
                 422, "The PDF cannot be read locally. Download or relink it in Zotero, then retry."
             ) from exc
         if len(content) > MAX_PDF:
             raise HTTPException(413, "PDFs must be 25 MB or smaller")
+        if not content.startswith(b"%PDF-"):
+            raise HTTPException(422, "The Zotero attachment is not a valid PDF file")
         return content, path.name
 
 
@@ -162,7 +187,10 @@ class ImportRequest(StrictModel):
 
 def register_zotero(app, store, ingest, add_to_project):
     def client():
-        return ZoteroClient(getattr(app.state, "zotero_transport", None))
+        return ZoteroClient(
+            getattr(app.state, "zotero_transport", None),
+            getattr(app.state, "zotero_allowed_roots", None),
+        )
 
     def sources():
         result = {}
