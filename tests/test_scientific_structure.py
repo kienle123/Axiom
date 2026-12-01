@@ -6,10 +6,10 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from backend.extraction import OfflineProvider, extraction_input, validate_provenance
-from backend.extraction_duplicates import reconcile_latest_proposals
+from backend.core.models import Extraction, Knowledge, NodeType
+from backend.extraction.duplicates import reconcile_latest_proposals
+from backend.extraction.providers import OfflineProvider, extraction_input, validate_provenance
 from backend.main import create_app
-from backend.models import Extraction, Knowledge, NodeType
 
 PROOF = [
     "Lemma 1. For every real x, its square is nonnegative.",
@@ -454,7 +454,8 @@ def test_model_receives_profile_and_new_roles_with_edge_evidence(api, monkeypatc
 
     real = httpx.Client
     monkeypatch.setattr(
-        "backend.extraction.httpx.Client", lambda **kw: real(transport=httpx.MockTransport(server), **kw)
+        "backend.extraction.providers.httpx.Client",
+        lambda **kw: real(transport=httpx.MockTransport(server), **kw),
     )
     doc = api.post(
         "/api/documents", files={"file": ("theory.pdf", pdf_bytes(PROOF), "application/pdf")}

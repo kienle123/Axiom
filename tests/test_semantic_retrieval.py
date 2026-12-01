@@ -3,13 +3,13 @@ from types import SimpleNamespace
 import numpy as np
 from fastapi.testclient import TestClient
 
-from backend.extraction import OfflineProvider
+from backend.extraction.providers import OfflineProvider
 from backend.main import create_app
-from backend.semantic_model import BATCH_SIZE, DIMENSIONS
+from backend.retrieval.semantic_model import BATCH_SIZE, DIMENSIONS
 
 
 def test_optional_semantic_pass_reuses_unchanged_chunks_and_preserves_graph(monkeypatch, tmp_path):
-    from backend import semantic_retrieval
+    from backend.retrieval import semantic_retrieval
 
     calls = []
 

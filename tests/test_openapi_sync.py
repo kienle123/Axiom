@@ -5,8 +5,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from backend.core.models import NodeType, Relationship
 from backend.main import create_app
-from backend.models import NodeType, Relationship
 
 ROOT = Path(__file__).resolve().parents[1]
 

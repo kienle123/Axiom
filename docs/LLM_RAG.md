@@ -46,7 +46,7 @@ Restart the installed service:
 "$HOME/Library/Application Support/Axiom/axiomctl" restart
 ```
 
-For an uninstalled manual development workspace, use `sh scripts/run-local.sh` instead. The runner prevents opening a workspace already owned by the service.
+For an uninstalled manual development workspace, use `sh scripts/ops/run-local.sh` instead. The runner prevents opening a workspace already owned by the service.
 
 For an installed app, use the service control command rather than launching a second server against the same workspace. For a manual development server, stop your previous run before starting it again so it reads the changed environment. In the app choose **Extract knowledge → Model-assisted extraction**, inspect the configured endpoint/model, consent for that run, then **Propose knowledge**. Inspect failed runs in the audit trail if a server rejects the schema. There is no silent fallback to fabricated claims.
 

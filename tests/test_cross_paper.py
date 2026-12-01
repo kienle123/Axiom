@@ -5,8 +5,8 @@ import json
 import pymupdf
 from fastapi.testclient import TestClient
 
-from backend.citations import parse_references
 from backend.main import create_app
+from backend.sources.citations import parse_references
 
 
 def _make_pdf(lines: list[str]) -> bytes:

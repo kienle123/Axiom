@@ -31,10 +31,10 @@ Credentials and `.env` files, application/runtime files, logs, analysis caches a
 Download the completed ZIP from Drive and make it available locally. From an Axiom checkout with Python dependencies installed:
 
 ```sh
-.venv/bin/python scripts/backup_workspace.py /absolute/path/to/axiom-backup.zip
+.venv/bin/python scripts/ops/backup_workspace.py /absolute/path/to/axiom-backup.zip
 
 # Verify and extract into a NEW directory; existing directories are refused.
-.venv/bin/python scripts/backup_workspace.py /absolute/path/to/axiom-backup.zip \
+.venv/bin/python scripts/ops/backup_workspace.py /absolute/path/to/axiom-backup.zip \
   --extract-to /absolute/path/to/restored-axiom-data
 ```
 
@@ -43,7 +43,7 @@ Extraction checks file hashes, database integrity, foreign keys, table counts, P
 To try the recovered library without changing the installed one, run it on a separate port:
 
 ```sh
-sh scripts/run-local.sh --data-dir /absolute/path/to/restored-axiom-data --port 8002
+sh scripts/ops/run-local.sh --data-dir /absolute/path/to/restored-axiom-data --port 8002
 ```
 
 To replace an installed library, stop Axiom using the [service controls](LOCAL_SERVICE.md), retain its current data folder under a different name, and place the verified restored folder at `~/Library/Application Support/Axiom/data/`. Restart Axiom and check the papers and graphs before removing any retained copy. Never overwrite an open database. Restore model configuration separately; credentials are intentionally absent from the archive.

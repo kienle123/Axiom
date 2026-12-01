@@ -8,8 +8,9 @@ from pathlib import Path
 import uvicorn
 from dotenv import load_dotenv
 
-from .locations import PROJECT_ROOT, data_directory, environment_file
-from .store import Store
+from .core.config import get_config as get_core_config
+from .core.locations import PROJECT_ROOT, data_directory, environment_file
+from .core.store import Store
 
 
 @contextmanager
@@ -89,11 +90,12 @@ def main(argv=None):
         and not (root / "knowledge.sqlite").exists()
     ):
         parser.error(
-            "Existing research is still in ./data. Run scripts/macos_service.py install to migrate it, or explicitly set AXIOM_DATA_DIR to the legacy workspace."
+            "Existing research is still in ./data. Run scripts/macos/service.py install to migrate it, or explicitly set AXIOM_DATA_DIR to the legacy workspace."
         )
     os.environ["AXIOM_DATA_DIR"] = str(root)
     try:
-        port = args.port if args.port is not None else int(os.getenv("AXIOM_PORT", "8000"))
+        default_port = str(get_core_config().service.default_port)
+        port = args.port if args.port is not None else int(os.getenv("AXIOM_PORT", default_port))
     except ValueError:
         parser.error("AXIOM_PORT must be an integer")
     if not 1 <= port <= 65535:

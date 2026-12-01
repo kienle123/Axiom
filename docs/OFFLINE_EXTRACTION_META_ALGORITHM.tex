@@ -1,0 +1,443 @@
+\documentclass[11pt,letterpaper]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,backgrounds}
+\usepackage[colorlinks=true,linkcolor=blue!60!black,citecolor=teal!70!black,urlcolor=blue!60!black]{hyperref}
+
+\definecolor{axiomNavy}{HTML}{1B365D}
+\definecolor{axiomSlate}{HTML}{4A5568}
+\definecolor{axiomTeal}{HTML}{0D7377}
+\definecolor{axiomSand}{HTML}{F7FAFC}
+\definecolor{axiomBorder}{HTML}{CBD5E0}
+
+\newtheorem{definition}{Definition}[section]
+\newtheorem{proposition}{Proposition}[section]
+\newtheorem{invariant}{Invariant}[section]
+
+\newcommand{\Unit}{\mathcal{U}}
+\newcommand{\Pass}{\mathcal{P}}
+\newcommand{\Chunk}{\mathcal{C}}
+\newcommand{\Anc}{\mathcal{A}}
+\newcommand{\Facet}{\mathcal{F}}
+\newcommand{\RRF}{\operatorname{RRF}}
+\newcommand{\PPR}{\operatorname{PPR}}
+\newcommand{\Cov}{\operatorname{cov}}
+\newcommand{\Sim}{\operatorname{sim}}
+\newcommand{\code}[1]{\text{\ttfamily #1}}
+\emergencystretch=3em
+
+\title{\textbf{An Offline Meta-Algorithm for Scattered-Support\\Knowledge Graph Extraction in Axiom}}
+\author{Technical Design Specification for \code{knowledge-graph-decom} (Axiom)}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Scientific papers rarely concentrate all justification for a claim, theorem, derivation, or experimental result in a single contiguous block. Instead, supporting text---definitions, notation scopes, regime assumptions, named-result aliases, intermediate lemmas, and appendix calculations---is scattered across distant sections of a manuscript. Existing offline extraction in Axiom combines finite-state structural chunking, spaCy dependency heuristics, scoped numbered-reference resolution, SQLite FTS5 BM25 search, and optional sliding-window MiniLM embeddings, but currently treats retrieval as independent single-query top-$k$ matching. We specify an end-to-end, 100\% offline, CPU-only \emph{meta-algorithm} for retrieving non-redundant, multi-passage, multi-hop support bundles to assist scientific knowledge graph construction. The design fuses deterministic structural/alias/glossary indexing, syntactic aspect decomposition, hybrid sparse--dense retrieval (with optional late-interaction ColBERT/SPLADE scoring), Personalized PageRank over an intra-document heterogeneous graph, submodular coverage-aware subset selection, and optional quantized ONNX cross-encoder/NLI triage---while strictly preserving Axiom's provenance, epistemic-humility, and human-review invariants.
+\end{abstract}
+
+\tableofcontents
+\clearpage
+
+% ==============================================================================
+\section{Introduction and Axiom Design Invariants}
+% ==============================================================================
+
+Axiom transforms research PDFs into interactive, source-grounded scientific knowledge graphs consisting of typed nodes (\code{theorem}, \code{lemma}, \code{proposition}, \code{corollary}, \code{proof}, \code{derivation}, \code{claim}, \code{assumption}, \code{concept}, \code{mathematical\_relation}, \code{method}, \code{model}, \code{evidence}, \code{experiment}, \code{experimental\_claim}, \code{hypothesis}, \code{source}) linked by directed, typed edges (\code{requires}, \code{derived\_from}, \code{supports}, \code{contradicts}, \code{generalizes}, \code{specializes}, \code{approximates}, \code{equivalent\_to}, \code{investigates}, \code{uses\_method}, \code{measured\_by}, \code{proved\_by}, \code{tested\_by}, \code{reported\_in}).
+
+In Axiom's current offline CPU pipeline (under \code{backend/}: \code{offline\_pipeline.py}, \code{local\_nlp.py}, \code{proof\_links.py}, \code{analysis\_cache.py}, \code{semantic\_retrieval.py}, and \code{source\_tex.py}), explicit numbered cross-references (e.g., ``by Lemma 2.22'') and adjacent proof/result patterns are captured with high precision. However, empirical inspection of physics and mathematics manuscripts (such as the development cases in \code{examples/cpu-audit-cases.json}) reveals a recurring class of missed dependencies characterized by \emph{scattered support}:
+\begin{enumerate}[leftmargin=1.5em]
+    \item \textbf{Named-result aliases}: A proof invokes a result by author or concept name (e.g., ``Kotowski--Vir\'ag'', ``Anderson transition'') rather than its local number (Theorem~3.5, Conjecture~7.4).
+    \item \textbf{Multi-premise and implicit regime conditions}: A corollary or derivation depends jointly on an assumption introduced in Section~1, a symbol defined in Section~2, and a bound proved in an appendix.
+    \item \textbf{Multi-hop prose bridges}: Supporting reasoning passes through an unnumbered explanatory paragraph before referencing a numbered theorem or external citation.
+    \item \textbf{Redundancy collapse in top-$k$ retrieval}: Monolithic query embeddings (e.g., 384-d mean-pooled \code{all-MiniLM-L6-v2}) average all clauses together and return near-duplicate restatements instead of complementary passages covering distinct premises.
+\end{enumerate}
+
+To address these failure modes without compromising Axiom's architecture (\code{docs/ARCHITECTURE.md}), any meta-algorithm must obey four hard invariants:
+
+\begin{invariant}[Offline CPU-First Execution]
+All indexing, scoring, graph diffusion, and optional neural inference execute locally on CPU using pinned, checksum-verified artifacts (Python, SQLite, NumPy, spaCy, ONNX Runtime). No paper text leaves the machine.
+\end{invariant}
+
+\begin{invariant}[Immutable Verifiable Provenance]
+Every retrieved support passage and every proposed node or edge must resolve to exact contiguous substring anchors $\code{Anchor}(\code{passage\_id}, \code{quote})$ drawn from immutable PyMuPDF blocks (\code{passages}). Normalized or folded text may be used strictly for indexing and matching, never to rewrite stored quotes.
+\end{invariant}
+
+\begin{invariant}[Epistemic Humility and Proposal Isolation]
+Retrieval similarity, graph centrality, and neural triage scores never verify proofs, establish scientific entailment, auto-accept edges, or populate scientific assessments (\code{Evaluations} remain \code{unknown}). Outputs enter reviewable proposal or evidence-bundle storage for human inspection.
+\end{invariant}
+
+\begin{invariant}[Conservative Guardrails]
+Existing negative-control filters---negation, future-work proposals, contrast/analogy markers (e.g., ``along the same lines''), external-paper references, proof-goal exclusion, and directed reasoning-cycle notices---remain enforced as first-class constraints.
+\end{invariant}
+
+% ==============================================================================
+\section{Formal Problem Formulation}
+% ==============================================================================
+
+Let a parsed document consist of an ordered sequence of immutable text blocks $\Pass = (p_1, \dots, p_M)$, where each $p_i$ carries an identifier $\code{id}(p_i)$, page number, display bounding box, and normalized text. Structural segmentation (\code{backend/chunking.py}) partitions and nests $\Pass$ into a set of structural units:
+\[
+\Unit = \{u_1, \dots, u_N\},
+\]
+where each unit $u \in \Unit$ has a structural role
+\[
+\rho(u) \in \{\code{theorem},\; \code{lemma},\; \code{proof},\; \code{definition},\; \code{assumption},\; \code{equation},\; \code{paragraph},\; \dots\},
+\]
+an optional label $\ell(u)$, section/appendix scope $\sigma(u)$, character-offset mapping to exact source anchors $\Anc(u, [a, b])$, and bounded retrieval chunks $\Chunk(u)$.
+
+Let $G_{\text{det}} = (\Unit, E_{\text{det}})$ denote the high-precision partial dependency graph already extracted by deterministic rules (\code{offline\_pipeline.py}, \code{proof\_links.py}, and optionally \code{source\_tex.py}), and let $\mathcal{Q} \subseteq \Unit$ be the set of target queries (either every knowledge-bearing node under construction, or targeted review gaps such as \code{named\_result}, \code{unresolved\_reference}, \code{ambiguous\_reference}, \code{conditional\_statement}, and \code{isolated\_node}).
+
+\begin{definition}[Scattered-Support Retrieval Problem]
+Given a target unit or diagnostic excerpt $q$, a budget $K \in \mathbb{N}$ (e.g., $K \in [3, 8]$), and a set of excluded units $\mathcal{E}(q)$ (including $q$ itself, bibliography/section headers, passage-overlapping units, and already-linked neighbors in $G_{\text{det}}$), compute an ordered \emph{support bundle}
+\[
+S(q) = \big\{(u_1, \Anc_1, \tau_1, \phi_1), \dots, (u_k, \Anc_k, \tau_k, \phi_k)\big\}, \qquad k \le K,\; u_i \in \Unit \setminus \mathcal{E}(q),
+\]
+where:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+    \item $\Anc_i \subseteq \Anc(u_i)$ are tight, span-level source anchors (e.g., the highest-scoring sentence or token window inside $u_i$),
+    \item $\tau_i$ is the matched support facet (e.g., \code{condition}, \code{definition}, \code{alias\_premise}, \code{bridge}, or \code{empirical\_support}),
+    \item $\phi_i$ is an auditable provenance trace (contributing channels, hop path in the intra-paper graph, and optional directional triage label),
+\end{itemize}
+such that $S(q)$ maximizes \emph{joint coverage of the distinct semantic, lexical, and structural facets of $q$} while minimizing redundancy among the selected supports.
+\end{definition}
+
+% ==============================================================================
+\section{Meta-Algorithm Architecture}
+% ==============================================================================
+
+The meta-algorithm is organized as a six-stage pipeline in which deterministic scientific structure, lexical/neural retrieval, intra-paper graph diffusion, submodular subset selection, and directional triage compose cleanly. Figure~\ref{fig:architecture} illustrates the full data flow.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    node distance=0.55cm and 0.45cm,
+    box/.style={
+        rectangle, rounded corners=4pt, draw=axiomNavy, fill=axiomSand,
+        thick, align=center, font=\footnotesize, minimum height=1.55cm, text width=3.85cm,
+        inner sep=5pt
+    },
+    widebox/.style={
+        rectangle, rounded corners=4pt, draw=axiomNavy, fill=axiomSand,
+        thick, align=center, font=\footnotesize, minimum height=1.0cm, text width=13.0cm,
+        inner sep=6pt
+    },
+    accent/.style={
+        rectangle, rounded corners=4pt, draw=axiomTeal, fill=axiomTeal!8,
+        thick, align=center, font=\footnotesize, minimum height=2.05cm, text width=6.05cm,
+        inner sep=6pt
+    },
+    arr/.style={-{Stealth[length=2.2mm]}, thick, color=axiomSlate}
+]
+
+\node[widebox] (s0) {\textbf{Stage 0: Deterministic Paper Indexing}\\[2pt]
+Structural units $\Unit$ (\code{chunking.py}), spaCy parse (\code{local\_nlp.py}), explicit graph $G_{\text{det}}$, normalized FTS5 index, Named-Result Alias Index $\mathcal{I}_{\text{alias}}$, Definition/Symbol Glossary $\mathcal{I}_{\text{def}}$, Citations $\mathcal{I}_{\text{cit}}$};
+
+\node[widebox, below=0.55cm of s0] (s1) {\textbf{Stage 1: Aspect / Clause Decomposition}\\[2pt]
+Split target unit $q$ into typed, weighted facets $\Facet(q) = \{\text{conditions}, \text{aliases}, \text{terms/symbols}, \text{core claim}\}$ with role priors $\pi(\rho \mid \tau)$};
+
+\node[box, below=0.6cm of s1] (chB) {\textbf{Channel B: Neural}\\[2pt]ONNX MiniLM Windows\\(or ColBERT / SPLADE)};
+\node[box, left=0.45cm of chB] (chA) {\textbf{Channel A: Lexical}\\[2pt]Normalized FTS5 BM25\\+ Phrase / Char $n$-gram};
+\node[box, right=0.45cm of chB] (chC) {\textbf{Channel C: Deterministic}\\[2pt]Alias Index $\mathcal{I}_{\text{alias}}$\\+ Glossary $\mathcal{I}_{\text{def}}$};
+
+\node[widebox, below=0.6cm of chB] (s2) {\textbf{Stage 2: Per-Facet Reciprocal Rank Fusion (RRF)}\\[2pt]
+Fuse Channels A--C into facet-conditioned candidate scores $s_{\text{RRF}}(u \mid f_j)$ and span-level anchors};
+
+\node[accent, below=0.65cm of s2, xshift=-3.35cm] (s3) {\textbf{Stage 3: Intra-Paper Heterogeneous Graph}\\[2pt]
+Nodes: Units $\cup$ Entities/Aliases $\cup$ Citations\\
+Personalized PageRank $\PPR(q)$ + Steiner Bridges};
+
+\node[accent, below=0.65cm of s2, xshift=3.35cm] (s4) {\textbf{Stage 4: Submodular Coverage Selection}\\[2pt]
+Greedy $(1-1/e)$ set selection maximizing\\
+joint facet coverage + PPR authority (or MMR)};
+
+\node[widebox, below=0.65cm of s3.south -| s2] (s5) {\textbf{Stage 5: Directional Triage, Guardrails \& Provenance Packaging}\\[2pt]
+Optional ONNX Cross-Encoder / SciNLI triage $\rightarrow$ Negation/Analogy/Cycle guardrails $\rightarrow$ Audited Support Bundles $S(q)$ with exact \code{Anchor(passage\_id, quote)} for human review};
+
+% Arrows
+\draw[arr] (s0) -- (s1);
+\draw[arr] (s1.south -| chA.north) -- (chA.north);
+\draw[arr] (s1.south) -- (chB.north);
+\draw[arr] (s1.south -| chC.north) -- (chC.north);
+\draw[arr] (chA.south) -- (s2.north -| chA.south);
+\draw[arr] (chB.south) -- (s2.north);
+\draw[arr] (chC.south) -- (s2.north -| chC.south);
+\draw[arr] (s2.south -| s3.north) -- (s3.north);
+\draw[arr] (s2.south -| s4.north) -- (s4.north);
+\draw[arr] (s3.east) -- (s4.west);
+\draw[arr] (s3.south) -- (s5.north -| s3.south);
+\draw[arr] (s4.south) -- (s5.north -| s4.south);
+
+\end{tikzpicture}
+\caption{Overview of the six-stage offline meta-algorithm for scattered-support retrieval and graph building in Axiom.}
+\label{fig:architecture}
+\end{figure}
+
+% ==============================================================================
+\section{Detailed Stage-by-Stage Specification}
+% ==============================================================================
+
+\subsection{Stage 0: Deterministic Paper Indexing and Canonical Signals}
+
+Before any retrieval runs, the pipeline executes Axiom's existing deterministic extraction (\code{chunking.py}, \code{local\_nlp.py}, \code{offline\_pipeline.py}, \code{proof\_links.py}, \code{citations.py}, and optionally \code{source\_tex.py}) to obtain $\Unit$, $\Chunk$, $G_{\text{det}}$, and bibliography citation occurrences $\mathcal{I}_{\text{cit}}$. Stage~0 augments this with three lightweight, deterministic, disposable indices stored alongside the existing SQLite analysis cache (\code{analysis\_cache.py}):
+
+\begin{enumerate}[leftmargin=1.5em]
+    \item \textbf{Search-Only Text Normalization $\nu(\cdot)$}: Apply Unicode NFKC, ligature repair (\code{fi}, \code{fl}), Unicode dash folding (\code{--}/\code{---}/en-dash/minus $\to$ ASCII \code{-}), and diacritic stripping (\code{Vir\'ag} $\to$ \code{virag}) strictly inside index keys. All emitted \code{Anchor.quote} strings continue to be sliced from immutable source passages.
+    \item \textbf{Named-Result Alias Index $\mathcal{I}_{\text{alias}}$}: For every labeled unit $u \in \Unit$ (e.g., \code{theorem}, \code{lemma}, \code{conjecture}, \code{definition}), extract appositive and parenthetical titles from its header and immediately preceding/following sentence:
+    \begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+        \item Parenthetical headers: \code{Theorem 3.5 (Kotowski--Vir\'ag)} $\mapsto$ \code{kotowski-virag} $\to u$,
+        \item Appositive cues: ``known as the \emph{X} theorem'', ``the \emph{Y} conjecture'', ``\emph{A--B} inequality''.
+    \end{itemize}
+    Index both normalized token sets and character 3-grams so partial or hyphenation-corrupted PDF mentions (e.g., line-break split \code{Kotowski-}) match deterministically with bounded edit/Jaccard similarity.
+    \item \textbf{Definition and Symbol-Scope Glossary $\mathcal{I}_{\text{def}}$}: Scan \code{definition}, \code{assumption}, and early \code{paragraph} units with conservative definitional patterns (\code{we define X as}, \code{denote by X}, \code{let X be}, \code{is called X}, \code{we assume throughout}) plus optional LaTeX macro/identifier signatures (when \code{source\_math} or \code{source\_tex} is present). Record a map from normalized term/symbol $t$ to its defining unit(s) and exact sentence anchors, preferring earliest scope-consistent definitions.
+\end{enumerate}
+
+% ------------------------------------------------------------------------------
+\subsection{Stage 1: Syntactic Aspect and Clause Decomposition}
+
+To prevent monolithic query averaging, decompose each target $q$ into a finite multiset of typed, weighted facets $\Facet(q) = \{f_1, \dots, f_m\}$ using the spaCy dependency parse already produced by \code{local\_nlp.py}:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+    \item \textbf{Condition / Assumption Facets} ($\tau = \code{condition}$): Subordinate and participial clauses headed by \code{Assuming}, \code{Assume}, \code{Suppose}, \code{Under}, \code{Provided that}, \code{If}, \code{For any}.
+    \item \textbf{Named-Alias Facets} ($\tau = \code{alias}$): Proper-noun compounds and hyphenated eponyms matching \code{named\_result} cues or capitalised multi-word phrases paired with result nouns (\code{theorem}, \code{bound}, \code{inequality}, \code{transition}, \code{localization}).
+    \item \textbf{Technical Term \& Notation Facets} ($\tau = \code{definition}$): High-IDF noun phrases (top-$r$ by in-paper TF--IDF, excluding generic stopwords) and mathematical identifiers extracted from $q$.
+    \item \textbf{Core Assertion Facet} ($\tau = \code{claim}$): The main clause stripped of boilerplate framing, preserving the central predicate and conclusion.
+\end{itemize}
+
+Each facet $f_j$ receives an importance weight $w_j > 0$ (derived from clause type and mean term IDF) and a role-compatibility prior $\pi(\rho(u) \mid \tau_j) \in (0, 1]$. For example, $\tau = \code{condition}$ boosts $\rho(u) \in \{\code{assumption}, \code{conjecture}, \code{hypothesis}, \code{theorem}\}$; $\tau = \code{definition}$ boosts $\rho(u) \in \{\code{definition}, \code{equation}\}$; and $\tau = \code{alias}$ boosts labeled mathematical units over narrative prose.
+
+% ------------------------------------------------------------------------------
+\subsection{Stage 2: Multi-Channel Hybrid Retrieval and RRF}
+
+For each facet $f_j \in \Facet(q)$, generate ranked candidate lists over $\Unit \setminus \mathcal{E}(q)$ across three complementary offline channels:
+
+\paragraph{Channel A (Upgraded Lexical Retrieval).}
+Query the normalized SQLite FTS5 BM25 index (\code{analysis\_cache.py}) using IDF-weighted tokens rather than unweighted \code{OR} clauses, augmented with exact phrase/proximity bonuses and character $n$-gram similarity for hyphenated or OCR-damaged technical names.
+
+\paragraph{Channel B (Local ONNX Neural Retrieval).}
+Axiom supports two progressive CPU-only implementations under the same \code{onnxruntime} boundary (\code{semantic\_model.py}):
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+    \item \emph{Baseline (already installed)}: Sliding-window \code{all-MiniLM-L6-v2} (256 tokens, stride 32, int8 quantized), scoring each chunk window by cosine similarity and retaining the maximizing window offset for tight anchor slicing.
+    \item \emph{High-precision upgrade (Late Interaction / Sparse Expansion)}:
+    \begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+        \item \textbf{ColBERT MaxSim} (quantized ONNX): Keeps token-level unit-normalized embeddings $\mathbf{Q} \in \mathbb{R}^{L_q \times d}$ and $\mathbf{D}_c \in \mathbb{R}^{L_c \times d}$, computing
+        \[
+        \Sim_{\text{MaxSim}}(f_j, c) = \frac{1}{L_q} \sum_{i=1}^{L_q} \max_{1 \le r \le L_c} \mathbf{q}_i^\top \mathbf{d}_r.
+        \]
+        Because a typical 60--100 page paper contains only $200\text{--}600$ chunks, exact NumPy MaxSim runs in tens of milliseconds on CPU while sharply detecting single-clause matches inside long proofs.
+        \item \textbf{SPLADE} (quantized ONNX): Projects each chunk into a sparse vocabulary-weight vector for inverted-index lookup, combining lexical exactness with learned synonym expansion.
+    \end{itemize}
+\end{itemize}
+
+\paragraph{Channel C (Deterministic Alias and Glossary Lookup).}
+Directly query $\mathcal{I}_{\text{alias}}$ for $\tau = \code{alias}$ facets and $\mathcal{I}_{\text{def}}$ for $\tau = \code{definition}$ facets. Exact or high-Jaccard matches receive top deterministic rank, solving alias gaps with zero hallucination risk.
+
+\paragraph{Per-Facet Reciprocal Rank Fusion.}
+Fuse the channel rankings $\mathcal{R}(f_j) = \{R_A, R_B, R_C\}$ for each candidate unit $u$ via weighted Reciprocal Rank Fusion (with standard smoothing constant $k_{\text{rrf}} = 60$):
+\begin{equation}
+s_{\text{RRF}}(u \mid f_j) = \pi(\rho(u) \mid \tau_j) \sum_{c \in \{A, B, C\}} \frac{\alpha_c(\tau_j)}{k_{\text{rrf}} + \operatorname{rank}_c(u; f_j)},
+\label{eq:rrf}
+\end{equation}
+where $\alpha_c(\tau_j) \ge 0$ are channel weights conditioned on facet type (e.g., higher $\alpha_C$ for aliases/definitions, balanced $\alpha_A, \alpha_B$ for claims/conditions). For each $(u, f_j)$ pair, record the highest-scoring sub-span $[a^*, b^*]$ inside $u$ so provenance stays sentence- or window-tight.
+
+% ------------------------------------------------------------------------------
+\subsection{Stage 3: Intra-Document Heterogeneous Graph and Personalized PageRank}
+
+Direct query-to-passage matching fails when support is \emph{indirect} (2-hop or 3-hop through an unnumbered bridge paragraph, shared notation, or shared bibliography citation). Stage~3 constructs an in-memory sparse weighted heterogeneous graph $G_{\text{doc}} = (V, E, W)$ per paper, inspired by LexRank and HippoRAG but requiring \emph{no LLM}:
+\[
+V = V_{\text{unit}} \;\cup\; V_{\text{ent}} \;\cup\; V_{\text{cit}},
+\]
+where $V_{\text{unit}} = \Unit$, $V_{\text{ent}}$ contains normalized aliases, high-IDF technical noun phrases, and defined symbols, and $V_{\text{cit}}$ contains parsed bibliography labels from \code{backend/citations.py}. Edges $E$ are assembled from four deterministic/local sources:
+\begin{enumerate}[leftmargin=1.5em,itemsep=2pt]
+    \item \textbf{Structural \& explicit dependency edges} ($V_{\text{unit}} \leftrightarrow V_{\text{unit}}$): Existing edges in $G_{\text{det}}$ (\code{requires}, \code{derived\_from}, \code{proved\_by}), same-section proximity (decaying with ordinal distance $\exp(-\lambda_{\text{ord}} |\text{ord}(u) - \text{ord}(v)|)$), and restatement links (\code{result\_copies}).
+    \item \textbf{Unit--Entity bipartite edges} ($V_{\text{unit}} \leftrightarrow V_{\text{ent}}$): Weighted by TF--IDF (or BM25 term weight), with a boost when $u \in \mathcal{I}_{\text{def}}(e)$ or $u \in \mathcal{I}_{\text{alias}}(e)$.
+    \item \textbf{Co-citation edges} ($V_{\text{unit}} \leftrightarrow V_{\text{cit}}$): Connects any unit mentioning citation key \code{[k]} to node $k \in V_{\text{cit}}$, weighted inversely by citation degree so rare shared citations strongly couple distant passages.
+    \item \textbf{Sparse semantic $k$-NN edges} ($V_{\text{unit}} \leftrightarrow V_{\text{unit}}$): Connects each unit to its top-$k_{\text{nn}}$ (e.g., $k_{\text{nn}} = 5$) cosine neighbors in \code{Corpus.vectors} exceeding threshold $\tau_{\text{sim}}$ (e.g., $0.55$).
+\end{enumerate}
+
+Let $\mathbf{P} = \mathbf{D}^{-1}\mathbf{W}$ be the row-normalized transition matrix of $G_{\text{doc}}$ (dimension typically $|V| \le 2{,}000$, stored as a sparse matrix or compact NumPy arrays). For a target query $q$, define the personalized teleportation vector $\mathbf{v}_q$ supported on $q$ together with its extracted facet entities $e \in V_{\text{ent}}(q)$ and top Stage-2 seed units, normalized so $\|\mathbf{v}_q\|_1 = 1$. Compute the Personalized PageRank vector $\mathbf{r}_q = \PPR(q)$ via power iteration (converging in $T \approx 20\text{--}30$ iterations, $<5\text{ ms}$ on CPU):
+\begin{equation}
+\mathbf{r}^{(0)} = \mathbf{v}_q, \qquad \mathbf{r}^{(t+1)} = (1 - \gamma)\,\mathbf{v}_q + \gamma\,\mathbf{P}^\top \mathbf{r}^{(t)}, \qquad \gamma \in [0.5, 0.75].
+\label{eq:ppr}
+\end{equation}
+Restricting $\mathbf{r}_q$ to $V_{\text{unit}} \setminus \mathcal{E}(q)$ yields a multi-hop structural--conceptual support score $\text{ppr}(u \mid q)$.
+
+\paragraph{Bridge Path Extraction (Optional Approximate Steiner Subgraph).}
+When a top-ranked support $u^*$ lies at hop distance $\ge 2$ from $q$ with low direct lexical overlap, extract the shortest path (under edge cost $-\log P_{xy}$) between $q$ and $u^*$ in $G_{\text{doc}}$ via Dijkstra's algorithm. Intermediate unit nodes on that path are surfaced as \emph{bridge evidence}, directly informing Axiom's multi-premise \code{derivation} structures.
+
+% ------------------------------------------------------------------------------
+\subsection{Stage 4: Submodular Coverage-Aware Subset Selection}
+
+Let $C_{\text{cand}} \subset \Unit \setminus \mathcal{E}(q)$ be the candidate pool formed by taking the union of top-$M_1$ Stage-2 units per facet and top-$M_2$ Stage-3 PPR units ($|C_{\text{cand}}| \le 40$). Rather than returning the top-$K$ units independently, we formulate scattered-support selection as monotone submodular maximization over the facet elements $E(q)$ (facets $f_j$ and/or high-IDF query terms/tokens).
+
+For each element $e \in E(q)$ with weight $w_e > 0$ and candidate $u \in C_{\text{cand}}$, define a normalized coverage score $\Cov(e, u) \in [0, 1]$ from Stage-2 normalized RRF / MaxSim similarity. Define the set objective for a support bundle $S \subseteq C_{\text{cand}}$:
+\begin{equation}
+F(S) = \sum_{e \in E(q)} w_e \left(1 - \prod_{u \in S} \big(1 - \Cov(e, u)\big)\right) \;+\; \beta \sum_{u \in S} \tilde{r}_q(u),
+\label{eq:submodular}
+\end{equation}
+where $\tilde{r}_q(u) \in [0, 1]$ is the normalized PPR score from~\eqref{eq:ppr} and $\beta \ge 0$ balances multi-hop authority against direct facet coverage. (An equivalent piecewise-linear variant replaces the noisy-OR term with $\max_{u \in S} \Cov(e, u)$.)
+
+\begin{proposition}[Submodularity and Greedy Guarantee]
+For any non-negative weights $w_e \ge 0$, $\beta \ge 0$, coverage values $\Cov(e, u) \in [0, 1]$, and $\tilde{r}_q(u) \ge 0$, the objective $F : 2^{C_{\text{cand}}} \to \mathbb{R}_{\ge 0}$ in~\eqref{eq:submodular} is normalized ($F(\emptyset) = 0$), monotone non-decreasing, and submodular. Consequently, the greedy algorithm that iteratively selects
+\[
+u^{(t)} = \arg\max_{u \in C_{\text{cand}} \setminus S_{t-1}} \big(F(S_{t-1} \cup \{u\}) - F(S_{t-1})\big)
+\]
+for $t = 1, \dots, K$ achieves at least a $(1 - 1/e) \approx 0.632$ approximation to the optimal $K$-element support bundle in $O(K \cdot |C_{\text{cand}}| \cdot |E(q)|)$ time.
+\end{proposition}
+
+\begin{proof}
+For each element $e$, $g_e(S) = 1 - \prod_{u \in S}(1 - \Cov(e, u))$ has marginal gain $\Delta_e(v \mid S) = \Cov(e, v)\prod_{u \in S}(1 - \Cov(e, u)) \ge 0$. Because $1 - \Cov(e, u) \in [0, 1]$, adding elements to $S$ weakly decreases the product, so $\Delta_e(v \mid S) \ge \Delta_e(v \mid T)$ whenever $S \subseteq T$. Thus each $g_e$ is monotone submodular. Since $\sum_{u \in S} \tilde{r}_q(u)$ is monotone modular and non-negative linear combinations preserve monotone submodularity, $F$ is monotone submodular, and Nemhauser--Wolsey--Fisher's theorem yields the $(1 - 1/e)$ bound.
+\end{proof}
+
+\paragraph{Intuition and Diversity Control.}
+Once $u^{(1)}$ covers the primary phrasing or conclusion of $q$, the remaining uncovered probability $\prod_{u \in S}(1 - \Cov(e, u))$ drops near zero for those elements, forcing $u^{(2)}, u^{(3)}, \dots$ to pick passages from distant sections that cover \emph{hitherto uncovered} assumptions, definitions, or aliases. To further suppress near-duplicate text blocks (such as abstract vs.\ conclusion echoes), we optionally apply a soft Maximal Marginal Relevance (MMR) penalty $(1 - \eta \max_{v \in S_{t-1}} \Sim_{\cos}(u, v))$ during greedy selection when inter-candidate cosine similarity exceeds $0.85$.
+
+% ------------------------------------------------------------------------------
+\subsection{Stage 5: Directional Triage, Guardrails, and Provenance Packaging}
+
+Lexical overlap, bi-encoder cosine similarity, and PageRank are largely \emph{undirected}: they cannot reliably distinguish a genuine premise (\code{requires}/\code{supports}) from an analogy (``along the same lines''), a contrast/contradiction, or a reversed goal/premise relation. Stage~5 applies lightweight precision checks to the top candidates ($|C_{\text{triage}}| \le 20$):
+
+\begin{enumerate}[leftmargin=1.5em,itemsep=2pt]
+    \item \textbf{Deterministic Axiom Guardrails}: Reuse \code{local\_nlp.py} flags to annotate or suppress candidates where the matched cue sentence exhibits \code{negated}, \code{future}, or \code{contrast} markers; enforce proof-goal exclusion ($u \neq \text{goal}(q)$); and check \code{dependency\_cycles} to warn if linking $q \to u$ would introduce a directed reasoning cycle.
+    \item \textbf{Optional Quantized ONNX Cross-Encoder Reranker}: Score $(\text{excerpt}(q), \text{span}(u))$ jointly with a small INT8 cross-encoder (e.g., \code{ms-marco-MiniLM-L-6-v2} or \code{bge-reranker-small}) to sharpen relevance before final cutoff.
+    \item \textbf{Optional Quantized ONNX NLI Directional Triage}: Classify ordered pair $(\text{premise}=\text{span}(u),\; \text{hypothesis}=\text{excerpt}(q))$ with a compact INT8 NLI model (trained on MNLI/SciNLI) into $\{\code{entailment}, \code{contradiction}, \code{neutral}\}$:
+    \begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+        \item High \code{entailment} $\Rightarrow$ candidate hint for \code{supports} / \code{requires} / \code{derived\_from},
+        \item High \code{contradiction} $\Rightarrow$ candidate hint for \code{contradicts} or regime-mismatch warning,
+        \item High \code{neutral} $\Rightarrow$ demote to contextual background unless rescued by deterministic alias/definition match ($\mathcal{I}_{\text{alias}}, \mathcal{I}_{\text{def}}$).
+    \end{itemize}
+    \item \textbf{Provenance-Bound Output Packaging}: For every retained support $u_i \in S(q)$, slice exact immutable \code{Anchor(passage\_id, quote)} spans via \code{Unit.anchors(start, end)}, attach the matched facet $\tau_i$, hop path (if multi-hop), and triage badge, and return as read-only review evidence or pending proposal attachments---strictly honoring Invariants~1.2 and~1.3.
+\end{enumerate}
+
+% ==============================================================================
+\section{Complete Meta-Algorithm Pseudocode}
+% ==============================================================================
+
+Algorithm~\ref{alg:meta} summarizes the full offline meta-algorithm from parsed passages to reviewable scattered-support bundles.
+
+\begin{algorithm}[htbp]
+\caption{Offline Scattered-Support Knowledge Extraction Meta-Algorithm for Axiom}
+\label{alg:meta}
+\footnotesize
+\begin{algorithmic}[1]
+\Require Immutable passages $\Pass$, paper profile $p_{\text{kind}}$, bundle budget $K$, optional ONNX models $(\mathcal{M}_{\text{enc}}, \mathcal{M}_{\text{rerank}}, \mathcal{M}_{\text{nli}})$, optional TeX source $\mathcal{T}$
+\Ensure Extraction proposal $G_{\text{det}}$ and scattered-support review bundles $\{S(q)\}_{q \in \mathcal{Q}}$
+
+\Statex \textit{// Stage 0: Deterministic structure, explicit graph, and auxiliary indices}
+\State $(\Unit, \Chunk, G_{\text{det}}, \text{diag}) \gets \textsc{RunDeterministicPipeline}(\Pass, p_{\text{kind}}, \mathcal{T})$
+\State $\mathcal{I}_{\text{bm25}} \gets \textsc{BuildNormalizedFTS5}(\Chunk)$
+\State $\mathcal{I}_{\text{alias}} \gets \textsc{IndexNamedResultAliases}(\Unit)$
+\State $\mathcal{I}_{\text{def}} \gets \textsc{MineDefinitionAndSymbolGlossary}(\Unit)$
+\State $\mathcal{I}_{\text{cit}} \gets \textsc{ExtractCitationOccurrences}(\Unit, \Pass)$
+\State $\mathbf{V} \gets \textsc{LoadOrComputeONNXEmbeddings}(\Chunk, \mathcal{M}_{\text{enc}})$ \Comment{Cached in SQLite}
+\State $G_{\text{doc}} \gets \textsc{BuildHeterogeneousGraph}(\Unit, G_{\text{det}}, \mathcal{I}_{\text{alias}}, \mathcal{I}_{\text{def}}, \mathcal{I}_{\text{cit}}, \mathbf{V})$
+
+\Statex \textit{// Select target queries (diagnostic gaps, isolated nodes, or all reviewable claims)}
+\State $\mathcal{Q} \gets \textsc{SelectTargetQueries}(\Unit, G_{\text{det}}, \text{diag})$
+
+\ForAll{$q \in \mathcal{Q}$}
+    \Statex \quad \textit{// Stage 1: Aspect / clause decomposition}
+    \State $\Facet(q) \gets \textsc{DecomposeFacets}(q, \text{spacy\_parse}(q))$ \Comment{Conditions, aliases, terms, claim}
+    \State $\mathcal{E}(q) \gets \{q\} \cup \text{Neighbors}_{G_{\text{det}}}(q) \cup \text{PassageOverlaps}(q) \cup \text{NonContentUnits}(\Unit)$
+
+    \Statex \quad \textit{// Stage 2: Per-facet multi-channel retrieval \& RRF}
+    \State $C_{\text{rrf}} \gets \emptyset$
+    \ForAll{$f_j \in \Facet(q)$}
+        \State $R_A \gets \textsc{SearchBM25}(\mathcal{I}_{\text{bm25}}, f_j, \mathcal{E}(q))$
+        \State $R_B \gets \textsc{SearchNeural}(\mathbf{V}, f_j, \mathcal{E}(q), \mathcal{M}_{\text{enc}})$ \Comment{MiniLM or ColBERT MaxSim}
+        \State $R_C \gets \textsc{LookupAliasAndGlossary}(\mathcal{I}_{\text{alias}}, \mathcal{I}_{\text{def}}, f_j, \mathcal{E}(q))$
+        \State $s_{\text{RRF}}(\cdot \mid f_j) \gets \textsc{FuseRRF}(R_A, R_B, R_C, \pi(\cdot \mid \tau_j))$ \Comment{Eq.~\eqref{eq:rrf}}
+        \State $C_{\text{rrf}} \gets C_{\text{rrf}} \cup \textsc{TopM}(s_{\text{RRF}}(\cdot \mid f_j), M_1)$
+    \EndFor
+
+    \Statex \quad \textit{// Stage 3: Intra-paper graph diffusion (multi-hop discovery)}
+    \State $\mathbf{v}_q \gets \textsc{BuildSeedDistribution}(q, \Facet(q), C_{\text{rrf}}, G_{\text{doc}})$
+    \State $\mathbf{r}_q \gets \textsc{PersonalizedPageRank}(G_{\text{doc}}, \mathbf{v}_q, \gamma)$ \Comment{Eq.~\eqref{eq:ppr}}
+    \State $C_{\text{cand}} \gets C_{\text{rrf}} \cup \textsc{TopM}(\mathbf{r}_q \setminus \mathcal{E}(q), M_2)$
+
+    \Statex \quad \textit{// Stage 4: Submodular coverage-aware subset selection}
+    \State $S_{\text{raw}} \gets \emptyset$
+    \For{$t = 1$ to $K$}
+        \State $u^{(t)} \gets \arg\max_{u \in C_{\text{cand}} \setminus S_{\text{raw}}} \big[ F(S_{\text{raw}} \cup \{u\}) - F(S_{\text{raw}}) \big]$ \Comment{Eq.~\eqref{eq:submodular}}
+        \If{$\text{MarginalGain}(u^{(t)}) < \theta_{\min}$} \textbf{break} \EndIf
+        \State $S_{\text{raw}} \gets S_{\text{raw}} \cup \{u^{(t)}\}$
+    \EndFor
+
+    \Statex \quad \textit{// Stage 5: Directional triage, guardrails, and exact anchor slicing}
+    \State $S(q) \gets \emptyset$
+    \ForAll{$u \in S_{\text{raw}}$}
+        \If{\textsc{ViolatesGuardrails}$(q, u, G_{\text{det}})$} \textbf{continue} \EndIf
+        \State $\text{triage} \gets \textsc{OptionalCrossEncoderAndNLI}(q, u, \mathcal{M}_{\text{rerank}}, \mathcal{M}_{\text{nli}})$
+        \State $\text{bridge} \gets \textsc{ShortestBridgePath}(G_{\text{doc}}, q, u)$ \Comment{If hop distance $\ge 2$}
+        \State $\Anc_u \gets \textsc{SliceImmutableAnchors}(u, \text{best\_span}(u, q))$
+        \State $S(q) \gets S(q) \cup \{(u, \Anc_u, \text{best\_facet}(u), (\text{triage}, \text{bridge}))\}$
+    \EndFor
+\EndFor
+\State \Return $(G_{\text{det}}, \{S(q)\}_{q \in \mathcal{Q}})$
+\end{algorithmic}
+\end{algorithm}
+
+% ==============================================================================
+\section{Mapping to Axiom's Codebase and Resource Budget}
+% ==============================================================================
+
+Table~\ref{tab:codebase} maps each stage of the meta-algorithm onto Axiom's existing backend modules and estimates CPU runtime and memory overhead for a typical 60--100 page theoretical physics or mathematics manuscript ($\approx 300\text{--}600$ chunks, $\approx 100\text{--}200$ structural units).
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\caption{Mapping of meta-algorithm stages to Axiom backend modules and CPU resource budget (60--100 page paper).}
+\label{tab:codebase}
+\begin{tabularx}{\textwidth}{@{}p{1.15cm}>{\raggedright\arraybackslash}p{4.05cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{2.45cm}@{}}
+\toprule
+\textbf{Stage} & \textbf{Axiom Module(s)} & \textbf{Extension / New Logic} & \textbf{CPU Cost} \\
+\midrule
+Stage 0 & \code{chunking.py}, \code{analysis\_cache.py}, \code{citations.py}, \code{offline\_pipeline.py} & Add search-only Unicode/ligature normalization, \code{alias\_index}, and \code{definition\_glossary} inside versioned analysis payload. & $< 0.2$\,s, $< 5$\,MiB \\
+\addlinespace[4pt]
+Stage 1 & \code{local\_nlp.py} & Extract condition clauses, proper-noun alias spans, and top-$r$ IDF NP chunks from existing spaCy \code{Doc} objects (no second parse). & $< 0.1$\,s, negligible \\
+\addlinespace[4pt]
+Stage 2 & \code{analysis\_cache.py}, \code{semantic\_retrieval.py}, \code{semantic\_model.py} & Upgrade FTS5 query builder; add RRF fusion over BM25 + MiniLM + Alias/Glossary. Optional ONNX ColBERT/SPLADE backend. & Warm: $< 0.1$\,s; Cold MiniLM: 2--5\,s \\
+\addlinespace[4pt]
+Stage 3 & New \code{backend/doc\_graph.py} & Build sparse NumPy transition matrix over units/entities/citations/k-NN; run 25-step PPR power iteration and Dijkstra bridges. & $< 0.05$\,s, $< 10$\,MiB \\
+\addlinespace[4pt]
+Stage 4 & \code{semantic\_retrieval.py} & Replace independent top-2 ranking in \code{Corpus.rank()} with greedy submodular coverage (Eq.~\eqref{eq:submodular}) and optional MMR penalty. & $< 0.02$\,s, negligible \\
+\addlinespace[4pt]
+Stage 5 & \code{offline\_pipeline.py}, optional \code{semantic\_model.py} & Apply existing negation/contrast/cycle guardrails; optionally run INT8 ONNX Cross-Encoder/NLI on top-20 candidates per query. & Rules: $< 0.01$\,s; Optional ONNX: 0.1--0.4\,s/query \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ==============================================================================
+\section{Phased Rollout and Evaluation Protocol}
+% ==============================================================================
+
+\subsection{Incremental Rollout}
+To preserve Axiom's small dependency footprint and deterministic testability, implementation should proceed in three independently benchmarked phases:
+\begin{enumerate}[leftmargin=1.5em]
+    \item \textbf{Phase 1 (Zero new ML dependencies)}: Normalized FTS5 BM25 + existing ONNX MiniLM fused via RRF; Named-Result Alias Index ($\mathcal{I}_{\text{alias}}$); Definition/Symbol Glossary ($\mathcal{I}_{\text{def}}$); spaCy clause decomposition; and greedy submodular coverage / MMR selection in \code{semantic\_retrieval.py}.
+    \item \textbf{Phase 2 (Intra-paper multi-hop graph)}: Sparse NumPy heterogeneous graph $G_{\text{doc}}$ integrating $G_{\text{det}}$, entities, co-citations (\code{citations.py}), and semantic $k$-NN edges, with Personalized PageRank and shortest-path bridge extraction.
+    \item \textbf{Phase 3 (Optional ONNX precision upgrades)}: Pinned, checksum-verified INT8 ONNX artifacts for either a late-interaction encoder (ColBERT MaxSim) or a compact Cross-Encoder + SciNLI directional triage model, gated behind the same explicit one-time download consent flow as \code{POST /api/semantic-model}.
+\end{enumerate}
+
+\subsection{Evaluation Metrics and Scientific Controls}
+Following \code{docs/EVALUATION.md} and extending \code{scripts/audit\_semantic\_retrieval.py}, each phase should be evaluated offline on a frozen, expert-annotated multi-paper corpus (distinct from the development cases in \code{examples/cpu-audit-cases.json}) across five axes:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+    \item \textbf{Scattered-Support Recall@$K$ and Facet Coverage@$K$}: Fraction of annotated multi-passage premises (assumptions, definitions, named aliases, lemmas) recovered inside a single $K$-element bundle $S(q)$.
+    \item \textbf{Redundancy Ratio}: Mean pairwise cosine similarity among returned bundle items (measuring whether submodular coverage genuinely eliminates duplicate restatements).
+    \item \textbf{Multi-Hop Bridge Recall}: Recovery rate on dependencies separated by $\ge 2$ hops (e.g., prose-mediated Furstenberg/localization premises).
+    \item \textbf{Negative-Control Specificity}: False-promotion rate on contrast/analogy sentences (``along the same lines''), contextual mentions (``discussion after Theorem 4.17''), future-work proposals, and reversed proof-goal directions.
+    \item \textbf{Operational Envelope}: Cold/warm indexing wall time, per-query latency, SQLite cache size, and peak RSS on Apple Silicon and x86\_64 CPUs, verifying unchanged canonical SQLite digests during read-only analysis.
+\end{itemize}
+
+\end{document}

@@ -5,8 +5,8 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.core.store import ALL_TABLES
 from backend.main import create_app
-from backend.store import ALL_TABLES
 
 PDF = Path(__file__).resolve().parents[1] / "examples/hensen-2015.pdf"
 PARENT = "PAPER001"

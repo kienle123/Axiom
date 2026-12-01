@@ -24,7 +24,7 @@ python3 -m venv .venv
 npm ci
 npm run build
 cp .env.example .env
-.venv/bin/python scripts/macos_service.py install --takeover-existing
+.venv/bin/python scripts/macos/service.py install --takeover-existing
 ```
 
 Open [localhost:8000](http://127.0.0.1:8000), import a PDF, and select **Extract knowledge → Offline suggestions**. Review the proposed claims and connections against their sources.

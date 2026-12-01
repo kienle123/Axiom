@@ -4,13 +4,13 @@ import sqlite3
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.analysis_cache import AnalysisCache
-from backend.chunking import retrieval_chunks, structural_units
-from backend.extraction import validate_provenance
-from backend.local_nlp import identity
+from backend.core.models import Extraction
+from backend.extraction.chunking import retrieval_chunks, structural_units
+from backend.extraction.local_nlp import identity
+from backend.extraction.pipeline import analyze, fingerprint, references
+from backend.extraction.providers import validate_provenance
 from backend.main import create_app
-from backend.models import Extraction
-from backend.offline_pipeline import analyze, fingerprint, references
+from backend.retrieval.cache import AnalysisCache
 
 
 def passages(*texts):
@@ -489,7 +489,9 @@ def test_cache_hit_deleted_cache_rebuild_and_model_version_fingerprint(tmp_path,
     cache.path.unlink()
     rebuilt, _ = cache.get_or_build(key, build)
     assert rebuilt["extraction"] == a["extraction"] and len(calls) == 2
-    monkeypatch.setattr("backend.offline_pipeline.identity", lambda: {**identity(), "model_version": "other"})
+    monkeypatch.setattr(
+        "backend.extraction.pipeline.identity", lambda: {**identity(), "model_version": "other"}
+    )
     assert fingerprint(p, "auto") != key
 
 

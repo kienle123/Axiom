@@ -3,19 +3,19 @@
 import pymupdf
 from fastapi.testclient import TestClient
 
-from backend.analysis_cache import AnalysisCache
-from backend.doc_graph import DocumentGraph
-from backend.local_nlp import decompose_facets
-from backend.main import create_app
-from backend.models import Extraction
-from backend.offline_indices import (
+from backend.core.models import Extraction
+from backend.extraction.indices import (
     build_alias_index,
     build_definition_glossary,
     lookup_deterministic_matches,
     search_normalize,
 )
-from backend.offline_pipeline import analyze
-from backend.semantic_retrieval import offline_support_evidence
+from backend.extraction.local_nlp import decompose_facets
+from backend.extraction.pipeline import analyze
+from backend.main import create_app
+from backend.retrieval.cache import AnalysisCache
+from backend.retrieval.doc_graph import DocumentGraph
+from backend.retrieval.semantic_retrieval import offline_support_evidence
 
 
 def test_search_normalization_and_alias_glossary_indices(tmp_path):

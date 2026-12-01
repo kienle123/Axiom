@@ -27,10 +27,10 @@ From a prepared source checkout:
 npm run build
 
 # Inspect the exact paths and optionally render the LaunchAgent for review.
-.venv/bin/python scripts/macos_service.py plan --write-plist output/launchd/local.axiom.research.plist
+.venv/bin/python scripts/macos/service.py plan --write-plist output/launchd/local.axiom.research.plist
 
 # Install the runtime, migrate/verify data, enable startup and start the app.
-.venv/bin/python scripts/macos_service.py install --takeover-existing
+.venv/bin/python scripts/macos/service.py install --takeover-existing
 ```
 
 The installer downloads the pinned Python runtime dependencies into its independent environment. Build tools and Node are not required for normal installed operation. The first installation may take a few minutes. No model requests are made during installation.
@@ -52,8 +52,8 @@ The optional **Axiom.app** launcher opens the existing browser interface. It che
 Build and install it from the checkout (requires the macOS Command Line Tools for the native launcher build):
 
 ```sh
-.venv/bin/python scripts/build_macos_launcher.py
-.venv/bin/python scripts/build_macos_launcher.py --existing-bundle output/Axiom.app --install /Applications --open
+.venv/bin/python scripts/macos/build_launcher.py
+.venv/bin/python scripts/macos/build_launcher.py --existing-bundle output/Axiom.app --install /Applications --open
 ```
 
 Installation preserves a previous Axiom launcher and refuses to replace an unrelated app with the same name. To install only for your account, use `--install "$HOME/Applications"` instead. The launcher uses the already installed `axiomctl`; it contains no research data, model keys or additional backend runtime. Updating it does not change the running service or your papers.
@@ -74,7 +74,7 @@ AXIOM_CTL="$HOME/Library/Application Support/Axiom/axiomctl"
 - `start` enables login startup and starts an unloaded agent.
 - `uninstall` stops/disables the service and removes its LaunchAgent. **It retains research data, model configuration, installed releases and logs.** It is not a data deletion command.
 
-You can also manage the installed service from the checkout using `.venv/bin/python scripts/macos_service.py <command>`. Use the installer from the updated checkout to deploy code changes; restarting alone does not copy new source code into the installed release.
+You can also manage the installed service from the checkout using `.venv/bin/python scripts/macos/service.py <command>`. Use the installer from the updated checkout to deploy code changes; restarting alone does not copy new source code into the installed release.
 
 ## Logs and diagnostics
 

@@ -13,39 +13,8 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
-from .analysis import register_analysis
-from .analysis_cache import AnalysisCache, cache_path
-from .backups import register_backups
-from .citations import index_document, register_citations
-from .extraction import (
-    PROMPT_VERSION,
-    SYSTEM_PROMPT,
-    CompatibleProvider,
-    OfflineProvider,
-    extraction_input,
-    public_endpoint,
-    validate_provenance,
-)
-from .extraction_duplicates import (
-    existing_relationships,
-    node_signature,
-    relationship_signature,
-    reviewed_matches,
-)
-from .extraction_retention import discard_superseded_extractions, saved_pending_matches, saved_proposals
-from .graph_editing import (
-    active,
-    add_connection,
-    apply_node_presentation,
-    archived,
-    format_edge_record,
-    load_customizations,
-    node_record,
-    register_graph_editing,
-    save_presentation,
-)
-from .locations import data_directory
-from .models import (
+from .core.locations import data_directory
+from .core.models import (
     SCHEMA_VERSION,
     EdgeInput,
     Edit,
@@ -56,14 +25,45 @@ from .models import (
     Review,
     validate_relationship_roles,
 )
-from .offline_pipeline import PIPELINE_VERSION
-from .parsing import normalize, parse_pdf
-from .projects import register_projects
-from .semantic_model import model_directory, register_semantic_setup
-from .source_math import load_source, register_source_math
-from .source_tex import load_tex
-from .store import ALL_TABLES, DATABASE_VERSION, Store, dump, now, revision, uid
-from .zotero import register_zotero
+from .core.parsing import normalize, parse_pdf
+from .core.store import ALL_TABLES, DATABASE_VERSION, Store, dump, now, revision, uid
+from .extraction.duplicates import (
+    existing_relationships,
+    node_signature,
+    relationship_signature,
+    reviewed_matches,
+)
+from .extraction.pipeline import PIPELINE_VERSION
+from .extraction.providers import (
+    PROMPT_VERSION,
+    SYSTEM_PROMPT,
+    CompatibleProvider,
+    OfflineProvider,
+    extraction_input,
+    public_endpoint,
+    validate_provenance,
+)
+from .extraction.retention import discard_superseded_extractions, saved_pending_matches, saved_proposals
+from .retrieval.cache import AnalysisCache, cache_path
+from .retrieval.semantic_model import model_directory, register_semantic_setup
+from .retrieval.service import register_analysis
+from .sources.citations import index_document, register_citations
+from .sources.math_html import load_source, register_source_math
+from .sources.tex import load_tex
+from .sources.zotero import register_zotero
+from .workspace.backups import register_backups
+from .workspace.graph_editing import (
+    active,
+    add_connection,
+    apply_node_presentation,
+    archived,
+    format_edge_record,
+    load_customizations,
+    node_record,
+    register_graph_editing,
+    save_presentation,
+)
+from .workspace.projects import register_projects
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -355,7 +355,7 @@ def create_app(data_dir: Path | None = None):
             if body.mode == "model":
                 provider = CompatibleProvider(body.paper_kind)
                 if chunked_model:
-                    from .extraction import chunked_extraction_windows
+                    from .extraction.providers import chunked_extraction_windows
 
                     skeleton_res, _ = OfflineProvider(
                         body.paper_kind, cache=AnalysisCache(cache_path(store.root))

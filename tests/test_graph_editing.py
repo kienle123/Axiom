@@ -6,10 +6,10 @@ import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.backups import build_archive
+from backend.core.models import Knowledge
+from backend.core.store import ALL_TABLES, GRAPH_TABLES
 from backend.main import create_app
-from backend.models import Knowledge
-from backend.store import ALL_TABLES, GRAPH_TABLES
+from backend.workspace.backups import build_archive
 
 
 @pytest.fixture
@@ -374,7 +374,7 @@ def test_backup_restore_retains_names_collapse_and_deleted_items(workspace, tmp_
     archive = tmp_path / "backup.zip"
     manifest = build_archive(app.state.store.root, archive)
     assert manifest["database_schema"] == 3 and manifest["counts"]["graph_customizations"] == 2
-    script = Path(__file__).resolve().parents[1] / "scripts/backup_workspace.py"
+    script = Path(__file__).resolve().parents[1] / "scripts/ops/backup_workspace.py"
     spec = importlib.util.spec_from_file_location("restore_graph_fixture", script)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

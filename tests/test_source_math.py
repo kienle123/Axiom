@@ -4,8 +4,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.main import create_app
-from backend.source_math import import_source, load_source, pending_plan
-from backend.source_math_parser import Tree, descendants, mathml, parse_source
+from backend.sources.math_html import import_source, load_source, pending_plan
+from backend.sources.math_parser import Tree, descendants, mathml, parse_source
 
 ID = "1234.56789v1"
 HTML = r"""<html><head><script>throw new Error('never execute')</script></head><body>arXiv:1234.56789v1
@@ -66,7 +66,7 @@ def test_download_requires_explicit_opt_in_and_fixed_pdf_identity(fixture, monke
     app, client, doc = fixture
     calls = []
     monkeypatch.setattr(
-        "backend.source_math.download_source", lambda identity: calls.append(identity) or HTML.encode()
+        "backend.sources.math_html.download_source", lambda identity: calls.append(identity) or HTML.encode()
     )
     url = f"/api/documents/{doc['id']}/source-math"
     assert client.post(url, json={}).status_code == 422 and calls == []
@@ -79,7 +79,7 @@ def test_import_changes_no_scientific_records_and_is_durable(fixture):
     before = client.get("/api/export").json()["tables"]
     import_source(app.state.store, doc["id"], HTML.encode())
     assert client.get("/api/export").json()["tables"] == before
-    from backend.store import Store
+    from backend.core.store import Store
 
     assert load_source(Store(app.state.store.root), doc["id"])["arxiv_id"] == ID
 
@@ -88,7 +88,7 @@ def test_future_offline_extraction_uses_source_without_network(fixture, monkeypa
     app, client, doc = fixture
     import_source(app.state.store, doc["id"], HTML.encode())
     monkeypatch.setattr(
-        "backend.source_math.download_source", lambda *a: pytest.fail("No download during extraction")
+        "backend.sources.math_html.download_source", lambda *a: pytest.fail("No download during extraction")
     )
     run = client.post(f"/api/documents/{doc['id']}/extract", json={})
     assert run.status_code == 200, run.text
@@ -138,7 +138,7 @@ def test_edited_and_accepted_claims_are_never_overwritten(fixture):
     nodes = [n for n in client.get("/api/graph").json()["nodes"] if n["candidate"]]
     edited = next(n for n in nodes if n["type"] == "lemma")
     accepted = next(n for n in nodes if n["type"] == "theorem")
-    from backend.models import Knowledge
+    from backend.core.models import Knowledge
 
     k = {key: edited[key] for key in Knowledge.model_fields}
     k["statement"] = "My own corrected interpretation."
@@ -181,8 +181,8 @@ def test_zero_thickness_fraction_does_not_gain_a_fraction_bar():
 def test_source_evidence_is_preserved_by_workspace_migration(fixture, tmp_path):
     app, client, doc = fixture
     source = import_source(app.state.store, doc["id"], HTML.encode())
-    from backend.migration import migrate_workspace
-    from backend.store import Store
+    from backend.core.store import Store
+    from backend.workspace.migration import migrate_workspace
 
     target = tmp_path / "migrated"
     migrate_workspace(app.state.store.root, target)
@@ -202,7 +202,7 @@ def test_text_mismatch_abstains_and_batch_staleness_changes_nothing(fixture):
     response = client.post(url + "/apply", json={"source_sha256": "0" * 64, "node_ids": ids})
     assert response.status_code == 409
     assert client.get("/api/export").json()["tables"] == before
-    from backend.source_math import enrich
+    from backend.sources.math_html import enrich
 
     node = {
         "id": "n",
@@ -216,7 +216,7 @@ def test_text_mismatch_abstains_and_batch_staleness_changes_nothing(fixture):
 
 
 def test_download_does_not_follow_redirects_or_fetch_unbounded_payload(monkeypatch):
-    from backend.source_math import download_source
+    from backend.sources.math_html import download_source
 
     real = httpx.Client
     calls = []
@@ -226,7 +226,8 @@ def test_download_does_not_follow_redirects_or_fetch_unbounded_payload(monkeypat
         return httpx.Response(302, headers={"location": "https://example.invalid/secret"})
 
     monkeypatch.setattr(
-        "backend.source_math.httpx.Client", lambda **kw: real(transport=httpx.MockTransport(handler), **kw)
+        "backend.sources.math_html.httpx.Client",
+        lambda **kw: real(transport=httpx.MockTransport(handler), **kw),
     )
     with pytest.raises(ValueError, match="unavailable"):
         download_source(ID)

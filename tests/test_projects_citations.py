@@ -3,10 +3,10 @@ import sqlite3
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.citations import identifiers, parse_references
+from backend.core.store import ALL_TABLES, LEGACY_TABLES, PROJECT_TABLES, Store
 from backend.main import create_app
-from backend.migration import backup_database, restore_database
-from backend.store import ALL_TABLES, LEGACY_TABLES, PROJECT_TABLES, Store
+from backend.sources.citations import identifiers, parse_references
+from backend.workspace.migration import backup_database, restore_database
 
 
 @pytest.fixture

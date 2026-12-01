@@ -9,13 +9,13 @@ import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 
-from backend import backups
+from backend.core.store import ALL_TABLES, now, uid
 from backend.main import create_app
-from backend.migration import inspect_workspace, readonly_database
-from backend.store import ALL_TABLES, now, uid
+from backend.workspace import backups
+from backend.workspace.migration import inspect_workspace, readonly_database
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("axiom_backup_cli", ROOT / "scripts/backup_workspace.py")
+spec = importlib.util.spec_from_file_location("axiom_backup_cli", ROOT / "scripts/ops/backup_workspace.py")
 cli = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cli)
 ACCOUNT = "GoogleDrive-test@example.org"

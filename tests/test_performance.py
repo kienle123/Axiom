@@ -6,8 +6,8 @@ from contextlib import contextmanager
 import pymupdf
 from fastapi.testclient import TestClient
 
+from backend.core.store import DATABASE_VERSION, REQUIRED_INDEXES, Store
 from backend.main import create_app
-from backend.store import DATABASE_VERSION, REQUIRED_INDEXES, Store
 
 
 def make_pdf(title: str, lines: list[str]) -> bytes:

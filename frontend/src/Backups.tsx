@@ -152,9 +152,9 @@ export default function Backups({ onClose }: { onClose: () => void }) {
       <details className="backup-restore">
         <summary>How to restore a backup</summary>
         <p>
-          Download the ZIP and verify it with <code>scripts/backup_workspace.py</code>. Extract it into a new
-          folder, then follow <code>docs/BACKUPS.md</code> to restore with Axiom stopped. Keep your current
-          library until the restored copy has been checked.
+          Download the ZIP and verify it with <code>scripts/ops/backup_workspace.py</code>. Extract it into a
+          new folder, then follow <code>docs/BACKUPS.md</code> to restore with Axiom stopped. Keep your
+          current library until the restored copy has been checked.
         </p>
       </details>
       <div className="modal-footer">

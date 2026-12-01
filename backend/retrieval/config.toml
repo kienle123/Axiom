@@ -1,0 +1,60 @@
+# Domain-general configuration for retrieval, ranking, and document graphs (`backend/retrieval/`).
+# Any change here automatically invalidates the CPU analysis cache via SHA-256 fingerprint.
+
+[stopwords]
+semantic_extra = ["as"]
+doc_graph_extra = ["theorem", "lemma", "proof", "corollary", "proposition", "section", "definition"]
+
+[semantic]
+min_similarity = 0.40
+max_queries_per_kind = 24
+matches_per_query = 4
+rrf_k = 60.0
+submodular_beta = 0.25
+marginal_min = 0.02
+mmr_threshold = 0.85
+mmr_penalty = 0.50
+minilm_min_cos = 0.15
+default_role_prior = 0.9
+ppr_entity_seed_weight = 0.6
+ppr_top_rrf_seeds = 8
+ppr_seed_scale = 10.0
+ppr_seed_max = 0.8
+pool_top_rrf = 25
+pool_top_ppr = 15
+pool_min_ppr = 0.12
+query_types = [
+  "theorem", "lemma", "proposition", "corollary", "hypothesis", "claim",
+  "experimental_claim", "experiment", "evidence", "method", "model",
+  "proof", "derivation", "mathematical_relation",
+]
+reference_kinds = ["named_result", "unresolved_reference", "ambiguous_reference"]
+
+[semantic.channel_weights]
+alias = [0.75, 0.85, 2.0]
+definition = [1.0, 0.9, 1.8]
+condition = [1.1, 1.1, 1.3]
+default = [1.0, 1.25, 1.2]
+
+[doc_graph]
+skip_roles = ["section", "bibliography"]
+deterministic_edge_weight = 2.0
+proximity_window = 3
+proximity_decay = 0.35
+alias_weight = 2.0
+glossary_weight = 1.8
+acronym_weight = 1.8
+quantity_weight = 2.0
+mention_registered_weight = 1.3
+mention_acronym_weight = 1.4
+figure_hub_weight = 2.2
+methods_hub_weight = 2.0
+idf_min = 1.3
+idf_top_k = 8
+idf_weight_cap = 2.5
+cocitation_numerator = 1.6
+knn_min_similarity = 0.55
+knn_top_k = 5
+ppr_gamma = 0.65
+ppr_steps = 25
+bridge_max_hops = 6

@@ -1,0 +1,341 @@
+\documentclass[11pt,letterpaper]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+\usepackage[colorlinks=true,linkcolor=blue!60!black,citecolor=teal!70!black,urlcolor=blue!60!black]{hyperref}
+
+\definecolor{axiomNavy}{HTML}{1B365D}
+\definecolor{axiomSlate}{HTML}{4A5568}
+\definecolor{axiomTeal}{HTML}{0D7377}
+\definecolor{axiomSand}{HTML}{F7FAFC}
+
+\newtheorem{invariant}{Invariant}[section]
+
+\newcommand{\Unit}{\mathcal{U}}
+\newcommand{\Pass}{\mathcal{P}}
+\newcommand{\Anc}{\mathcal{A}}
+\newcommand{\code}[1]{\text{\ttfamily #1}}
+\emergencystretch=3em
+
+\title{\textbf{Offline Non-LLM Knowledge Graph Extraction\\for Experimental Scientific Papers in Axiom}}
+\author{Revised Design Specification \& Multi-Discipline Evaluation (\code{exp-nlp-v2})}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Proof-based theoretical papers provide explicit structural signposts---\code{Theorem}, \code{Lemma}, \code{Definition}, \code{Proof}, and numbered cross-references---that enable deterministic pipelines to recover dependency graphs with high precision. Experimental papers rarely carry such formal provenance syntax; extracting their knowledge graph resembles reconstructing a character-and-plot network from a dense novel without an author's index. This revised specification details Axiom's domain-general, 100\% offline, CPU-only experimental extraction extension (\code{exp-nlp-v2}). Building on structural figure/table chunking (\code{structural-chunks-v9}), ligature-safe offset folding (\code{fold\_with\_map}), Schwartz--Hearst acronym extraction, and Figure/Table empirical hubs (\code{doc-graph-v3}), \code{exp-nlp-v2} eliminates all paper-specific literals, introduces SI-normalized quantity canonicalization (supporting \code{1.3\,km} $\leftrightarrow$ \code{1280\,m}, shorthand \code{2.42(20)}, asymmetric errors, and scientific notation with error bars), consolidates duplicate findings across Abstract/Results/Discussion into multi-anchor canonical claims with explicit hierarchy tiers (\code{headline}, \code{evidence\_hub}, \code{supporting}), balances selection across sections, resolves \code{(see Methods)} pointers to live \code{uses\_method} edges and \code{DocumentGraph} links, binds comparative \code{contradicts}/\code{supports} verbs via spaCy dependency subtrees, scopes method/control links per experiment, and enforces strict-adjacency demonstrative coreference. Evaluated across a five-paper multi-discipline benchmark (superconducting qubits, CRISPR molecular biology, empirical ML, mixed theory+experiment, and the real 8-page \code{hensen-2015.pdf} fixture) plus prose-theory negative controls, \code{exp-nlp-v2} achieves 92.3\% gold-edge recall (24/26), 100\% negative-control specificity (0/10 false positives), 100\% verbatim provenance validity, and passes all 249 backend tests.
+\end{abstract}
+
+\tableofcontents
+\clearpage
+
+% ==============================================================================
+\section{The Experimental-Paper Extraction Challenge}
+% ==============================================================================
+
+In Axiom's baseline offline pipeline (\code{offline\_pipeline.py}), theory papers benefit from explicit formal environments (\code{Theorem~3.5}, \code{Lemma~2.22}, \code{Proof}, \code{Eq.~(D54)}, and optional arXiv \TeX{} \code{\textbackslash label}/\code{\textbackslash ref} pairs). By contrast, experimental manuscripts in condensed matter, quantum optics, molecular biology, chemistry, and empirical machine learning embed scientific justification inside narrative prose. Prior to this extension, Axiom's offline rules covered experimental work with a single active-voice sentence pattern (\code{We perform/conduct ... and we find/observe ...}) plus up to 12 generic \code{we show/report/observe} sentences---recovering only 4~nodes and 2~edges on \code{examples/hensen-2015.pdf} while omitting figures, parameters, controls, calibrations, and statistical reasoning.
+
+\subsection{The Domain-General Provenance Backbone of Experimental Papers}
+Although experimental papers lack bold theorem/proof headers, they consistently exhibit four domain-agnostic structural backbones:
+\begin{enumerate}[leftmargin=1.5em,itemsep=3pt]
+    \item \textbf{Empirical Scene Hubs (Figures, Subfigures, Tables, and Methods Pointers)}: Figures and tables (\code{FIG.~1a}, \code{Table~1}, \code{Extended Data Fig.~3}) act as the empirical ``lemmas'' of the manuscript. Captions anchor datasets, error bars, and schematics, while parenthetical pointers (\code{(see Methods)}, \code{(see `Gate calibration' in Methods)}, \code{(Supplementary Information)}) link claims directly to technical protocols.
+    \item \textbf{Recurring Quantitative and Apparatus Entities}: SI-normalized measurement--uncertainty--unit tuples (e.g., $T_1 = 125^{+12}_{-8}\,\mu\text{s}$, $99.42(15)\%$, $(3.2 \pm 0.4) \times 10^{-5}\,\text{M}$, $p < 0.001$, $1.3\,\text{km} \leftrightarrow 1280\,\text{m}$) and technical acronyms (\code{STQ}, \code{RB}, \code{SRA}, \code{CHSH}, \code{NV}) recur across Abstract, Results, Captions, Methods, and Discussion, threading scattered mentions of the same measurement or apparatus together.
+    \item \textbf{Implicit Epistemic Zones (Active and Passive Voice)}: Section structure (\code{Results}, \code{Methods}, \code{Discussion}) combined with domain-general discourse markers distinguishes theoretical predictions/baselines, experimental apparatus, calibrations/controls/ablations, statistical tests, measured outcomes, and conclusions.
+    \item \textbf{Syntactically Bound Comparisons and Scoped Local Chains}: Comparative sentences frequently express opposing relations in one clause (\emph{``outperforms Model-A while agreeing with Model-B''}); multi-experiment papers assign distinct methods and controls to distinct experimental sections; and adjacent demonstrative sentences link procedures, analyses, and outcomes.
+\end{enumerate}
+
+\subsection{Preserved Axiom Invariants}
+Every component obeys Axiom's core architectural invariants (\code{docs/ARCHITECTURE.md}, \code{backend/models.py}):
+\begin{invariant}[Offline CPU Execution \& Domain Generality]
+All indexing, parsing, graph diffusion, and relation synthesis execute locally on CPU using Python, spaCy (\code{en\_core\_web\_sm}), SQLite, and NumPy---with zero external network calls, zero LLM dependencies, and zero paper- or subfield-specific hardcoded literals.
+\end{invariant}
+\begin{invariant}[Verbatim Provenance Grounding]
+Every extracted node and edge carries exact immutable \code{Anchor(passage\_id, quote)} spans passing \code{validate\_provenance()}. Ligature folding and SI normalization are strictly index/matching layers and never alter stored quotations.
+\end{invariant}
+\begin{invariant}[Epistemic Humility, Strict Typing, and Safe Gating]
+All \code{Evaluations} remain \code{unknown}; all edges satisfy \code{validate\_relationship\_roles()}; inferred edges are explicitly marked for review; mixed theory+experiment papers retain all formal proof links alongside empirical links; and prose-style theory papers containing only schematic figures are never misclassified as experimental.
+\end{invariant}
+
+% ==============================================================================
+\section{System Architecture}
+% ==============================================================================
+
+Figure~\ref{fig:exp_arch} shows how \code{exp-nlp-v2} integrates with Axiom's structural chunker, heterogeneous document graph, and four-pillar scattered-support meta-algorithm (\code{docs/OFFLINE\_EXTRACTION\_META\_ALGORITHM.pdf}).
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    node distance=0.55cm and 0.45cm,
+    box/.style={
+        rectangle, rounded corners=4pt, draw=axiomNavy, fill=axiomSand,
+        thick, align=center, font=\footnotesize, minimum height=1.85cm, text width=3.95cm,
+        inner sep=5pt
+    },
+    widebox/.style={
+        rectangle, rounded corners=4pt, draw=axiomNavy, fill=axiomSand,
+        thick, align=center, font=\footnotesize, minimum height=1.0cm, text width=13.0cm,
+        inner sep=6pt
+    },
+    accent/.style={
+        rectangle, rounded corners=4pt, draw=axiomTeal, fill=axiomTeal!8,
+        thick, align=center, font=\footnotesize, minimum height=2.05cm, text width=6.1cm,
+        inner sep=6pt
+    },
+    arr/.style={-{Stealth[length=2.2mm]}, thick, color=axiomSlate}
+]
+
+\node[widebox] (c0) {\textbf{1. Experimental-Aware Structural Chunking (\code{chunking.py}, \code{structural-chunks-v9})}\\[2pt]
+Figure/Table caption units (same-page continuation), Nature-style numbered bibliography detection,\\
+experimental section headers (\code{Methods}, \code{Results}, \code{Extended Data}), and \code{arXiv:} stamp filtering};
+
+\node[box, below=0.58cm of c0] (m2) {\textbf{2b. Entity \& SI Engine}\\[2pt]Schwartz--Hearst Acronyms\\+ SI-Normalized Quantities\\(\code{2.42(20)}, asym., sci.\ not.)};
+\node[box, left=0.45cm of m2] (m1) {\textbf{2a. Ligature Folding}\\[2pt]\code{fold\_with\_map()} +\\exact offset bijection back\\to verbatim PDF quotes};
+\node[box, right=0.45cm of m2] (m3) {\textbf{2c. Pointer Resolvers}\\[2pt]Figure/Subfigure panels\\(\code{subfigure\_span}) + live\\\code{resolve\_methods\_pointer()}};
+
+\node[widebox, below=0.58cm of m2] (z0) {\textbf{3. Domain-General Epistemic Zoning, Section-Balanced Selection \& Claim Consolidation}\\[2pt]
+6-zone active/passive scoring + empirical \code{is\_experimental\_paper()} gate (mixed theory+exp safe)\\
+Section-balanced quotas + multi-section claim consolidation + \code{headline}/\code{evidence\_hub}/\code{supporting} tiers};
+
+\node[accent, below=0.58cm of z0, xshift=-3.38cm] (g1) {\textbf{4a. Hardened Experimental Graph Synthesis}\\[2pt]
+Fig/Table \& resolved \code{(see Methods)} edges,\\
+spaCy dependency-bound \code{contradicts}/\code{supports},\\
+proximity-scoped exp$\leftrightarrow$method/control links,\\
+strict-adjacency demonstrative coreference};
+
+\node[accent, below=0.58cm of z0, xshift=3.38cm] (g2) {\textbf{4b. Scattered-Support Integration}\\[2pt]
+\code{DocumentGraph} (\code{doc-graph-v3}): Fig/Table\\
+\& Methods hubs + SI-quantity/acronym entities\\
+$\rightarrow$ PPR + 4-pillar submodular dossiers\\
+(\code{spacy-rules-v7} incl.\ \code{method\_apparatus})};
+
+\node[widebox, below=0.58cm of g1.south -| z0] (out) {\textbf{5. Validated Reviewable Proposals (\code{offline\_pipeline.py}, \code{cpu-structure-v16})}\\[2pt]
+Populated \code{parameters}, \code{units}, \code{uncertainty}, \code{concepts}, \code{node\_tiers}; \code{validate\_provenance()} verified};
+
+\draw[arr] (c0.south -| m1.north) -- (m1.north);
+\draw[arr] (c0.south) -- (m2.north);
+\draw[arr] (c0.south -| m3.north) -- (m3.north);
+\draw[arr] (m1.south) -- (z0.north -| m1.south);
+\draw[arr] (m2.south) -- (z0.north);
+\draw[arr] (m3.south) -- (z0.north -| m3.south);
+\draw[arr] (z0.south -| g1.north) -- (g1.north);
+\draw[arr] (z0.south -| g2.north) -- (g2.north);
+\draw[arr] (g1.east) -- (g2.west);
+\draw[arr] (g1.south) -- (out.north -| g1.south);
+\draw[arr] (g2.south) -- (out.north -| g2.south);
+
+\end{tikzpicture}
+\caption{Architecture of Axiom's revised domain-general experimental extraction extension (\code{exp-nlp-v2}) and its integration with \code{doc-graph-v3} and four-pillar scattered-support retrieval.}
+\label{fig:exp_arch}
+\end{figure}
+
+% ==============================================================================
+\section{Algorithmic Components}
+% ==============================================================================
+
+\subsection{Core Preserved Primitives (\code{chunking.py} \& \code{experimental\_extraction.py})}
+
+Four foundational primitives remain intact as the deterministic substrate:
+\begin{enumerate}[leftmargin=1.5em,itemsep=2pt]
+    \item \textbf{Experimental-Aware Structural Chunking (\code{structural-chunks-v9})}: Promotes \code{FIG.}/\code{Figure}/\code{Table}/\code{Extended Data}/\code{Supplementary} captions (merging same-page formula/panel continuations) into dedicated \code{figure}/\code{table} units; isolates Nature-style numbered bibliographies; segments standard experimental section headers (\code{Methods}, \code{Results}, \code{Discussion}, \code{Extended Data}, \code{Acknowledgements}); and skips standalone \code{arXiv:} margin watermarks.
+    \item \textbf{Ligature-Safe Offset Folding (\code{fold\_with\_map} / \code{map\_span})}: Folds PDF ligatures (U+FB00--U+FB06) and Unicode dashes while maintaining an exact character-offset map $\pi$ back to the immutable PDF string, ensuring every extracted quote passes \code{validate\_provenance()}.
+    \item \textbf{Schwartz--Hearst Acronym Extraction}: Aligns parenthetical acronyms against preceding clause tokens with hyphenated-compound splitting (accurately resolving both multi-word and hyphenated terms such as \code{randomized benchmarking (RB)}, \code{nitrogen-vacancy (NV)}, and \code{Sparse Routing Attention (SRA)}).
+    \item \textbf{Figure/Subfigure Hub Resolution}: \code{extract\_figure\_refs()} and \code{subfigure\_span()} resolve inline citations (\code{Fig.~1a}, \code{Figs.~2a,b}, \code{Table~1}) to panel-level caption anchors and emit \code{DocumentGraph} hub edges (weight $2.2$).
+\end{enumerate}
+
+\subsection{SI-Normalized Quantity Canonicalization and Uncertainty Parsing}
+
+To bridge quantitative mentions across Abstract, Results, Captions, and Methods despite formatting or unit-prefix differences, \code{extract\_quantities()} parses five numerical forms in non-overlapping priority order:
+\begin{enumerate}[leftmargin=1.5em,itemsep=2pt]
+    \item \textbf{Scientific notation with error bars}: e.g., $(3.2 \pm 0.4) \times 10^{-5}\,\text{M}$ or \code{3.2 ± 0.4 e-5 M};
+    \item \textbf{Asymmetric uncertainties}: e.g., $T_1 = 125^{+12}_{-8}\,\mu\text{s}$, \code{125 +12/-8 µs}, or \code{125 (+12, -8) µs};
+    \item \textbf{Standard symmetric uncertainties}: e.g., $S = 2.42 \pm 0.20$, $(97.1 \pm 0.2)\%$, $94.2 \pm 0.3\%$;
+    \item \textbf{Physics parenthetical shorthand}: e.g., $99.42(15)\%$ or $2.42(20)$, scaling the parenthetical error digits automatically by $10^{-d}$ where $d$ is the number of decimal places;
+    \item \textbf{Statistical metrics, bounds, and SI parameters}: $p$-values, trial/sample/replicate counts, $\sigma$-significance, inequalities ($S \le 2$), and bare symbol-value pairs ($S = 2.42$).
+\end{enumerate}
+
+Every quantity is normalized to a canonical SI dimension and floating-point base value $(\code{base\_dim}, \code{base\_value}, \code{sig\_figs})$ across length, time, frequency, temperature, energy, power, voltage, current, magnetic field, pressure, concentration, mass, decibels, and percent. Two quantities $q_1, q_2$ match under \code{quantities\_equivalent(q1, q2)} if they share \code{base\_dim} (and compatible symbols when present) and satisfy
+\[
+|v_1 - v_2| \le \max\!\Big(\text{tol}(v_1, \text{sf}_1),\; \text{tol}(v_2, \text{sf}_2),\; 0.02 \max(|v_1|, |v_2|)\Big),
+\]
+where $\text{tol}(v, \text{sf}) = 0.55 \cdot 10^{\lfloor \log_{10}|v| \rfloor - (\text{sf}-1)}$ captures rounding precision. Thus \code{1.3\,km} ($1300 \pm 50$\,m rounding tolerance) matches \code{1280\,m}; \code{(3.2 ± 0.4) × 10\textsuperscript{-5}\,M} matches \code{32 ± 4\,µM}; and \code{S = 2.42 ± 0.20} matches \code{S = 2.42}, \code{S = 2.42 ± 0.2}, and \code{S = 2.42(20)}.
+
+\subsection{Domain-General Epistemic Zoning and Refined Paper Gating}
+
+All Bell/quantum-optics-specific literals from \code{exp-nlp-v1} were removed from both \code{backend/experimental\_extraction.py} and \code{backend/local\_nlp.py} (guarded by an automated regression test). Sentences are scored across six domain-general epistemic zones (\code{hypothesis\_or\_bound}, \code{apparatus\_or\_method}, \code{control\_or\_check}, \code{statistical\_analysis}, \code{observation\_or\_result}, \code{interpretation\_or\_limitation}) covering active and passive experimental voice across physics, biology, chemistry, and empirical machine learning.
+
+\paragraph{Refined \code{is\_experimental\_paper()} Gate.}
+Rather than blocking mixed theory+experiment papers whenever $\ge 3$ formal theorems/proofs exist or misfiring on prose theory papers that merely contain schematic figures, the gate counts four concrete empirical indicators: \emph{data/measurement figures} (\code{data\_figures}, excluding schematic-only captions), distinct non-proof units containing measurements or statistical metrics (\code{meas\_hits}), performed-procedure/control/statistical units (\code{exp\_proc\_hits}), and explicit experimental/methods section headings (\code{exp\_section\_hits}). In \code{profile="auto"}, experimental extraction activates iff:
+\begin{align*}
+&\big(\text{meas\_hits} \ge 2 \;\wedge\; (\text{data\_figures} \ge 1 \vee \text{exp\_proc\_hits} \ge 2 \vee \text{exp\_section\_hits} \ge 1)\big) \\
+&\vee\; (\text{data\_figures} \ge 2 \;\wedge\; \text{exp\_proc\_hits} \ge 1) \\
+&\vee\; \big(\text{exp\_section\_hits} \ge 1 \;\wedge\; (\text{meas\_hits} \ge 1 \vee \text{exp\_proc\_hits} \ge 2)\big).
+\end{align*}
+Formal \code{theorem}/\code{lemma}/\code{proof} units are never altered, enabling mixed papers to extract both formal proof chains and empirical graphs simultaneously while prose-style theory papers with schematic figures evaluate to \code{False}.
+
+\subsection{Section-Balanced Selection, Consolidation, and Claim Hierarchy}
+
+To eliminate sentence-level node fragmentation and align with Axiom's Overview / Topic Hub UI:
+\begin{enumerate}[leftmargin=1.5em,itemsep=2pt]
+    \item \textbf{Fragment Absorption}: Parenthetical or short demonstrative continuation fragments (e.g., \code{"(Fig 2c); sample B achieves ..."}) adjacent to a preceding extracted sentence are merged directly into that preceding record's \code{anchors} and extracted quantities rather than becoming orphaned nodes.
+    \item \textbf{Section-Balanced Quotas}: Replacing the flat global 28-sentence cap, \code{\_section\_balanced\_select()} partitions pending prose candidates by section (or page band when unsectioned) and selects up to 24 records round-robin in reading order so long early Results sections never starve later Methods or Experiment~2 sections.
+    \item \textbf{Multi-Section Claim Consolidation}: Duplicate \code{experimental\_claim} candidates across Abstract, Results, and Discussion are clustered when they share an SI-equivalent measurement/stat quantity with topical overlap, have token Jaccard $\ge 0.42$, or share a common refutation target ($\ge 3$ shared content terms). Each cluster emits a single canonical node (preferring a non-demonstrative Results sentence with uncertainties/figure citations) carrying all corroborating verbatim \code{Anchor}s; downstream generic claim extraction deduplicates against all consolidated anchor quotes.
+    \item \textbf{Explicit Claim Hierarchy Tiers}: Every experimental node receives a tier tag in \code{notes} and in \code{analysis["experimental"]["node\_tiers"]}: \code{headline} (primary experiments, consolidated/quantitative claims, target models), \code{evidence\_hub} (Figure/Table nodes), or \code{supporting} (calibration checks, apparatus/statistical methods, assumptions).
+\end{enumerate}
+
+\subsection{Hardened Edge Synthesis and Methods Pointer Resolution}
+
+\begin{enumerate}[leftmargin=1.5em,itemsep=2pt]
+    \item \textbf{Live Methods / Supplementary Pointer Resolution}: \code{resolve\_methods\_pointer()} maps parenthetical pointers such as \code{(see `Gate calibration' in Methods)} or \code{(see `Statistical analysis' in Methods)} to their target subsection/unit inside \code{scope="methods"} or \code{appendix}/\code{supplementary}, lazily instantiating a bounded \code{supporting} \code{method} node if needed, emitting an explicit \code{uses\_method} edge, and adding a weight-$2.0$ hub edge inside \code{DocumentGraph} (\code{doc-graph-v3}).
+    \item \textbf{spaCy Dependency-Bound Model Comparison}: \code{extract\_clause\_relations()} parses comparative sentences with the already-loaded spaCy model and walks the syntactic object/prepositional subtree (\code{dobj}, \code{prep}$\to$\code{pobj}, \code{ccomp}, \code{acomp}) of each refutation/support predicate while halting at contrast conjunctions (\code{while}, \code{whereas}, \code{although}, \code{but}, \code{however}). On \emph{``Our measured coherence time outperforms Model-A while agreeing with Model-B''}, \code{outperforms} binds exclusively to \code{Model-A} (\code{contradicts}) and \code{agreeing with} binds exclusively to \code{Model-B} (\code{supports}), eliminating pairwise cross-product false links.
+    \item \textbf{Section/Proximity-Scoped Experiment$\leftrightarrow$Method/Control Linking}: Replacing the global \code{all\_experiments[0]} fan-out, \code{best\_local\_experiment()} scores candidate experiments by section equality ($+2.5$), ordinal proximity ($1.5/(1+\Delta\text{ord})$), shared figures ($+2.0$), shared acronyms ($+1.5$), and shared non-generic terms ($+1.2$). Each apparatus method or control/ablation experiment links strictly to its best local experiment (with a safe fallback only when a paper has a single unique performed experiment within $\le 4$ units).
+    \item \textbf{Strict-Adjacency Demonstrative Coreference}: Demonstrative linking requires either strict sentence adjacency inside the same unit ($\text{sent\_idx} - \text{prev\_idx} = 1$) or a direct unit boundary with verified head-noun/entity overlap (\code{\_demo\_np\_overlaps}), preventing jumps across unextracted intermediate sentences.
+    \item \textbf{Complete Four-Pillar Facet Emission (\code{spacy-rules-v7})}: \code{local\_nlp.py} now emits all four documented experimental facets---\code{figure\_evidence}, \code{quantity\_metric}, \code{method\_apparatus} (from apparatus/protocol clauses and \code{(see Methods)} pointers), and \code{control\_assumption}---aligned with \code{ROLE\_PRIORS} and \code{semantic\_retrieval.py}.
+\end{enumerate}
+
+% ==============================================================================
+\section{Revised Extraction Algorithm Pseudocode}
+% ==============================================================================
+
+Algorithm~\ref{alg:exp_v2} summarizes the complete \code{exp-nlp-v2} stage inside \code{offline\_pipeline.analyze()}.
+
+\begin{algorithm}[htbp]
+\caption{Domain-General Offline Experimental Knowledge Graph Extraction (\code{exp-nlp-v2})}
+\label{alg:exp_v2}
+\footnotesize
+\begin{algorithmic}[1]
+\Require Structural units $\Unit$ (\code{structural-chunks-v9}), spaCy parses $\text{nlp}$, baseline $(V_0, E_0)$, profile $p_{\text{kind}}$
+\Ensure Enriched nodes/edges $(V, E)$, indices $(\mathcal{I}_{\text{acr}}, \mathcal{I}_{\text{qty}})$, hierarchy map \code{node\_tiers}
+\State $\mathcal{I}_{\text{acr}} \gets \textsc{ExtractAcronyms}(\Unit)$;\quad $\mathcal{I}_{\text{qty}} \gets \textsc{BuildSIQuantityIndex}(\Unit)$
+\If{\textbf{not} $\textsc{IsExperimentalPaper}(\Unit, \text{nlp}, p_{\text{kind}})$}
+    \State \Return $(V_0, E_0, \mathcal{I}_{\text{acr}}, \mathcal{I}_{\text{qty}}, \{\})$ \Comment{Protects pure theory \& schematic-only prose theory}
+\EndIf
+\Statex \textit{// 1. Figure/Table empirical hub nodes \& caption-to-caption edges}
+\State Promote all \code{figure}/\code{table} units to \code{method} (schematic) or \code{evidence} (data) with tier \code{evidence\_hub}
+\State \textsc{LinkCaptionToCaptionReferences}(\text{FigMap})
+\Statex \textit{// 2. Score prose sentences, absorb adjacent fragments, select section-balanced quotas}
+\State $\mathcal{R}_{\text{raw}} \gets \emptyset$
+\ForAll{content paragraph $u \in \Unit$ and sentence $s_i \in \text{nlp}[u]$}
+    \If{$|s_i| < 35$ \textbf{or} $s_i[0]$ is lowercase \textbf{or} future/metadata} \textbf{continue} \EndIf
+    \State $(\text{zone}, \text{score}, \text{sigs}) \gets \textsc{ClassifyExperimentalSentence}(s_i, \text{section}(u))$
+    \If{$s_i$ is parenthetical/short demonstrative fragment adjacent to $\mathcal{R}_{\text{raw}}[-1]$}
+        \State Merge $s_i$'s anchors, figure/Methods refs, and quantities into $\mathcal{R}_{\text{raw}}[-1]$; \textbf{continue}
+    \EndIf
+    \If{$\text{score} \ge 2.0$} add typed candidate to $\mathcal{R}_{\text{raw}}$ (linking all matching $V_0$ nodes) \EndIf
+\EndFor
+\State $\mathcal{R}_{\text{bal}} \gets \textsc{SectionBalancedSelect}(\mathcal{R}_{\text{raw}}, \text{max\_total}=24)$
+\Statex \textit{// 3. Consolidate duplicate Abstract/Results/Discussion claims \& assign tiers}
+\State Cluster $\mathcal{R}_{\text{bal}}$ by \code{quantities\_equivalent} + topical overlap or Jaccard $\ge 0.42$
+\State For each cluster, pick strongest non-demonstrative representative, attach all multi-passage \code{Anchor}s, assign tier $\in \{\code{headline}, \code{supporting}\}$, enrich \code{parameters}/\code{units}/\code{uncertainty}/\code{concepts}
+\Statex \textit{// 4. Hardened edge synthesis}
+\ForAll{$r \in \mathcal{R}_{\text{active}}$ in reading order}
+    \State \textsc{LinkInlineFigureRefs}($r, \text{FigMap}$) \Comment{Panel-level \code{subfigure\_span}}
+    \State \textsc{ResolveAndLinkMethodsPointers}($r, \Unit$) \Comment{Live \code{uses\_method} edges to Methods/Supp}
+    \State \textsc{LinkSINormalizedCaptionQuantities}($r, \text{FigMap}$) \Comment{Via \code{quantities\_equivalent}}
+    \If{$\text{sigs}(r)[\code{demo\_coref}]$ \textbf{and} \textsc{StrictlyAdjacentOrBoundaryOverlap}($r, r_{\text{prev}}$)}
+        \State \textsc{LinkDemonstrativeCoreference}($r, r_{\text{prev}}$)
+    \EndIf
+    \ForAll{$(\text{rel}, \text{obj\_clause}) \in \textsc{ExtractClauseRelations}(r.\text{text})$} \Comment{spaCy dep.\ subtree}
+        \State Bind \code{rel} $\in \{\code{contradicts}, \code{supports}\}$ strictly to models matching \code{obj\_clause}
+    \EndFor
+\EndFor
+\State \textsc{LinkScopedExperimentMethodsAndControls}($\mathcal{R}_{\text{active}}$) \Comment{Per-experiment section/proximity affinity}
+\State \textsc{LinkStatisticalMethodsAndAssumptions}($\mathcal{R}_{\text{active}}$)
+\State \Return $(V, E, \mathcal{I}_{\text{acr}}, \mathcal{I}_{\text{qty}}, \code{node\_tiers})$
+\end{algorithmic}
+\end{algorithm}
+
+% ==============================================================================
+\section{Multi-Discipline Benchmark and Regression Evaluation}
+% ==============================================================================
+
+To verify domain generality without overfitting to \code{hensen-2015.pdf}, we evaluated \code{exp-nlp-v2} on a five-paper multi-discipline benchmark---four held-out cross-domain test papers plus the real 8-page \code{examples/hensen-2015.pdf} fixture---and two negative-control theory papers (formal proof-only and prose-style theory with schematic figures). Every run enforces \code{validate\_provenance()} and \code{Evaluations = unknown}.
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\caption{Multi-discipline evaluation of \code{exp-nlp-v2} across four held-out cross-domain papers, the real \code{hensen-2015.pdf} fixture, and negative controls (100\% offline CPU, zero LLM).}
+\label{tab:benchmark}
+\begin{tabularx}{\textwidth}{@{}p{3.55cm}p{1.65cm}>{\raggedleft\arraybackslash}p{0.8cm}>{\raggedleft\arraybackslash}p{0.8cm}>{\raggedleft\arraybackslash}p{0.9cm}>{\raggedleft\arraybackslash}p{0.8cm}>{\raggedleft\arraybackslash}p{1.65cm}>{\raggedleft\arraybackslash}p{1.65cm}>{\raggedleft\arraybackslash}X@{}}
+\toprule
+\textbf{Paper / Discipline} & \textbf{Kind} & \textbf{Nodes} & \textbf{Edges} & \textbf{Consol.} & \textbf{Meth.} & \textbf{Gold Recall} & \textbf{Neg.\ Spec.} & \textbf{Time} \\
+\midrule
+Condensed Matter (Qubits, 2 exp.) & \code{experim.} & 13 & 13 & 0 & 1 & 6/7 (86\%) & 3/3 (100\%) & 1.02\,s \\
+Molecular Biology (CRISPR + Methods) & \code{experim.} & 5 & 2 & 1 & 1 & 1/2 (50\%) & 1/1 (100\%) & 0.03\,s \\
+Empirical ML (SRA + Ablation) & \code{experim.} & 6 & 4 & 0 & 0 & 4/4 (100\%) & 2/2 (100\%) & 0.02\,s \\
+Mixed Theory + Experiment (4 proofs) & \code{mixed} & 9 & 8 & 0 & 0 & 6/6 (100\%) & 1/1 (100\%) & 0.02\,s \\
+Quantum Optics (\code{hensen-2015.pdf}) & \code{experim.} & 30 & 22 & 2 & 0 & 7/7 (100\%) & 3/3 (100\%) & 0.55\,s \\
+\midrule
+\textbf{Aggregate (5 papers)} & --- & \textbf{63} & \textbf{49} & \textbf{3} & \textbf{2} & \textbf{24/26 (92.3\%)} & \textbf{10/10 (100\%)} & --- \\
+\addlinespace[3pt]
+Prose Theory w/ 2 Schematic Figs & \code{unknown} & \multicolumn{4}{l}{Gate: \code{active = False}} & \multicolumn{2}{l}{Correctly rejected} & 0.01\,s \\
+Formal Proof-Only Theory Paper & \code{proof} & \multicolumn{4}{l}{Gate: \code{active = False}} & \multicolumn{2}{l}{Zero regression} & 0.01\,s \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Key Empirical Findings}
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+    \item \textbf{Zero Cross-Product Comparative Errors}: On both the superconducting-qubit paper (\emph{``outperforms Model-A while agreeing with Model-B''}) and empirical ML paper (\emph{``surpasses Baseline-A while remaining consistent with Scaling-Law-B''}), spaCy dependency-bound clause resolution achieved 100\% directional precision with zero false contradictions.
+    \item \textbf{Multi-Experiment Scoping Preserved}: In the two-experiment superconducting-qubit benchmark, the Section~1 sputtering protocol linked exclusively to Experiment~1 (coherence relaxation), while the Section~2 flux-bias protocol linked exclusively to Experiment~2 (randomized benchmarking) and resolved \code{(see `Gate calibration' in Methods)} to an explicit \code{uses\_method} edge and \code{DocumentGraph} PPR link.
+    \item \textbf{Fragmentation Reduction on \code{hensen-2015.pdf}}: Even after stripping all Bell/quantum-optics literals, \code{exp-nlp-v2} achieved 7/7 gold-edge recall and 0/3 negative-control false positives in 0.55\,s, while consolidating duplicate Abstract/Results/Discussion claims (2 consolidations), absorbing the orphaned \code{"(Fig~2c); sample~B ..."} fragment into a 3-anchor node, and separating nodes into 12 \code{headline}, 4 \code{evidence\_hub}, and 12 \code{supporting} tiers.
+    \item \textbf{Mixed Theory+Experiment Compatibility}: The mixed paper containing 4 formal theorem/lemma/proof units activated in \code{profile="auto"}, classifying as \code{mixed} and extracting all 4 formal proof edges alongside all 2 empirical figure/experiment edges (6/6 recall).
+\end{itemize}
+
+\subsection{Updated Module \& Version Map}
+Table~\ref{tab:modules} documents all modified modules and version keys. All 249~tests in \code{tests/} (233 existing plus 16 new unit/benchmark tests in \code{test\_experimental\_extraction.py}) and \code{ruff format}/\code{ruff check} pass cleanly.
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\caption{Backend modules (under \code{backend/}, plus \code{tests/}), version keys, and responsibilities in \code{exp-nlp-v2}.}
+\label{tab:modules}
+\begin{tabularx}{\textwidth}{@{}p{4.3cm}p{3.1cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Module} & \textbf{Version Key} & \textbf{Responsibility in \code{exp-nlp-v2}} \\
+\midrule
+\code{experimental\_extraction.py} & \code{exp-nlp-v2} & Domain-general zoning, SI quantity engine, \code{resolve\_methods\_pointer}, claim consolidation, tiers, section balance, spaCy clause binding, scoped linking, strict coref. \\
+\addlinespace[3pt]
+\code{chunking.py} & \code{structural-chunks-v9} & Figure/table caption units with same-page continuation, Nature-style numbered references, experimental sections, \code{arXiv:} stamp skip. \\
+\addlinespace[3pt]
+\code{offline\_indices.py} & \code{offline-indices-v4} & Channel~C deterministic lookup extended with \code{acronym\_index} and \code{quantity\_index}. \\
+\addlinespace[3pt]
+\code{doc\_graph.py} & \code{doc-graph-v3} & Figure/Table hubs ($2.2$), resolved Methods/Supplementary hubs ($2.0$), and SI-normalized quantity/acronym entities for PPR. \\
+\addlinespace[3pt]
+\code{local\_nlp.py} & \code{spacy-rules-v7} & Domain-general four-pillar experimental facets (\code{figure\_evidence}, \code{quantity\_metric}, \code{method\_apparatus}, \code{control\_assumption}) and role priors. \\
+\addlinespace[3pt]
+\code{offline\_pipeline.py} & \code{cpu-structure-v16} & Runs gated \code{exp-nlp-v2}; deduplicates generic claims against all consolidated anchors; exposes \code{methods\_links}, \code{consolidated\_claims}, and \code{node\_tiers}. \\
+\addlinespace[3pt]
+\code{semantic\_retrieval.py} & \code{offline-meta-v2} & Queries \code{experiment}, \code{evidence}, \code{method}, \code{model} nodes using \code{doc-graph-v3} and four-pillar submodular coverage. \\
+\addlinespace[3pt]
+\code{test\_experimental\_extraction.py} & --- & 16 tests: zero-overfitting guard, SI/shorthand/asym./sci.\ quantities, 4-pillar facets, spaCy clause binding, 5-paper benchmark, gating, coref adjacency, section balance. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ==============================================================================
+\section{Limitations and Next Steps}
+% ==============================================================================
+
+Even with \code{exp-nlp-v2}'s hardened non-LLM rules, four natural boundaries remain: (1)~synthesizing multi-paragraph experimental protocols into single concise canonical summaries without losing subtle regime qualifiers; (2)~disambiguating long-range caveats in Discussion sections that qualify only one subset of earlier claims; (3)~parsing complex multi-column numeric tables or embedded figure axes without table-layout reconstruction (e.g., Docling/OCR); and (4)~recovering implicit cross-paragraph causality when neither figures, Methods pointers, acronyms, nor SI-equivalent numbers are shared.
+
+Two incremental upgrades build directly on \code{exp-nlp-v2}:
+\begin{enumerate}[leftmargin=1.5em,itemsep=2pt]
+    \item \textbf{Quantized ONNX Rhetorical / SciNLI Classifier}: Augment regex epistemic scoring with a pinned INT8 ONNX model trained on CSAbstruct/SciDRC and SciNLI to sharpen \code{supports}/\code{contradicts}/\code{neutral} triage across additional disciplines.
+    \item \textbf{Dossier-Fed Local LLM Mode}: Supply \code{exp-nlp-v2}'s pre-consolidated, provenance-anchored dossiers (headline claim + linked Figure/Table captions + resolved Methods/Control excerpts) to local model-assisted extraction (Ollama / LM Studio) rather than raw truncated page blocks.
+\end{enumerate}
+
+\end{document}

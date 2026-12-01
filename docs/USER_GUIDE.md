@@ -108,7 +108,7 @@ The integration tests require the optional PDF fixture; follow [examples/README.
 
 ```sh
 # Terminal 1 — API
-sh scripts/run-local.sh --data-dir /private/tmp/axiom-development-data --port 8002
+sh scripts/ops/run-local.sh --data-dir /private/tmp/axiom-development-data --port 8002
 
 # Terminal 2 — React development server for that isolated backend
 AXIOM_DEV_API_URL=http://127.0.0.1:8002 npm run dev
@@ -118,6 +118,6 @@ npm test
 npm run build
 ```
 
-The installed service can be controlled with `"$HOME/Library/Application Support/Axiom/axiomctl" status|start|stop|restart|logs`. `sh scripts/run-local.sh` is also available for manual use, but exits if the same workspace is already owned by the background service.
+The installed service can be controlled with `"$HOME/Library/Application Support/Axiom/axiomctl" status|start|stop|restart|logs`. `sh scripts/ops/run-local.sh` is also available for manual use, but exits if the same workspace is already owned by the background service.
 
 FastAPI's interactive API documentation is available at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs). Both servers must remain bound to loopback. This is a single-user local application without authentication, collaboration, or Internet hosting support.

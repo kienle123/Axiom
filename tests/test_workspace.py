@@ -7,10 +7,10 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from backend.extraction import OfflineProvider, strict_schema
+from backend.core.models import Extraction, Knowledge
+from backend.core.parsing import parse_pdf
+from backend.extraction.providers import OfflineProvider, strict_schema
 from backend.main import create_app
-from backend.models import Extraction, Knowledge
-from backend.parsing import parse_pdf
 
 PDF = Path(__file__).resolve().parents[1] / "examples" / "hensen-2015.pdf"
 
@@ -217,7 +217,7 @@ def test_compatible_provider_validates_response_and_persists_raw_failure(client,
 
     real_client = httpx.Client
     monkeypatch.setattr(
-        "backend.extraction.httpx.Client",
+        "backend.extraction.providers.httpx.Client",
         lambda **kw: real_client(transport=httpx.MockTransport(server), **kw),
     )
     doc = imported(client)
@@ -271,7 +271,7 @@ def test_valid_model_batch_and_relationship_review_are_atomic(client, monkeypatc
 
     real_client = httpx.Client
     monkeypatch.setattr(
-        "backend.extraction.httpx.Client",
+        "backend.extraction.providers.httpx.Client",
         lambda **kw: real_client(transport=httpx.MockTransport(server), **kw),
     )
     doc = imported(client)

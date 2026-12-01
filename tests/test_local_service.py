@@ -11,14 +11,14 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from backend import locations
+from backend.core import locations
+from backend.core.store import ALL_TABLES, Store, now, uid
 from backend.main import create_app
-from backend.migration import file_hash, inspect_workspace, migrate_workspace
 from backend.run import log_configuration, workspace_lock
-from backend.store import ALL_TABLES, Store, now, uid
+from backend.workspace.migration import file_hash, inspect_workspace, migrate_workspace
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("axiom_service_cli", ROOT / "scripts" / "macos_service.py")
+spec = importlib.util.spec_from_file_location("axiom_service_cli", ROOT / "scripts" / "macos" / "service.py")
 service = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = service
 spec.loader.exec_module(service)
@@ -229,7 +229,7 @@ def test_release_identity_and_payload_exclude_research_and_credentials(tmp_path)
     paths = list(service.payload_files(ROOT))
     assert not any(path.name == ".env" or ROOT / "data" in path.parents for path in paths)
     assert not any(
-        ROOT / "scripts" / folder in path.parents for path in paths for folder in ("qa", "maintenance")
+        ROOT / "scripts" / folder in path.parents for path in paths for folder in ("qa", "maintenance", "dev")
     )
     assert any(path.name == "run.py" for path in paths)
     assert service.release_path(ROOT, p) == service.release_path(ROOT, p)
@@ -398,3 +398,149 @@ def test_installer_waits_for_workspace_shutdown_without_retrying_body(monkeypatc
         with service.wait_workspace_lock(Path("/unused")):
             raise RuntimeError("body failed")
     assert len(attempts) == 2
+
+
+def test_prune_releases_keeps_active_and_newest_previous(tmp_path):
+    p = service.Locations(tmp_path)
+    releases_dir = p.base / "releases"
+    releases_dir.mkdir(parents=True)
+    timestamps = {
+        "oldest-active": 1000,
+        "stale-a": 2000,
+        "stale-b": 3000,
+        "newest-previous": 4000,
+    }
+    for name, ts in timestamps.items():
+        directory = releases_dir / name
+        directory.mkdir()
+        (directory / "marker").write_text(name)
+        os.utime(directory, (ts, ts))
+    marker_file = releases_dir / "README.txt"
+    marker_file.write_text("keep non-directory files")
+
+    removed = service.prune_releases(p, releases_dir / "oldest-active", keep=2)
+    assert {path.name for path in removed} == {"stale-a", "stale-b"}
+    assert (releases_dir / "oldest-active").is_dir()
+    assert (releases_dir / "newest-previous").is_dir()
+    assert marker_file.is_file()
+
+
+def test_prune_update_backups_rotates_only_service_update_snapshots(tmp_path):
+    p = service.Locations(tmp_path)
+    backups_dir = p.data / "backups"
+    backups_dir.mkdir(parents=True)
+
+    for idx in range(7):
+        snap = backups_dir / f"before-service-update-{idx}.sqlite"
+        snap.write_text(f"snapshot {idx}")
+        os.utime(snap, (1000 + idx * 10, 1000 + idx * 10))
+        if idx in (0, 1, 6):
+            for suffix in ("-wal", "-shm"):
+                (backups_dir / f"before-service-update-{idx}.sqlite{suffix}").write_text("sidecar")
+    orphan_wal = backups_dir / "before-service-update-orphan.sqlite-wal"
+    orphan_wal.write_text("orphan")
+
+    preserved = [
+        backups_dir / "before-schema-3-keep.sqlite",
+        backups_dir / "before-duplicate-reconciliation-keep.sqlite",
+        backups_dir / "failed-service-start-keep.sqlite",
+    ]
+    for path in preserved:
+        path.write_text("preserve")
+
+    removed = service.prune_update_backups(p, keep=5)
+    assert {path.name for path in removed} == {
+        "before-service-update-0.sqlite",
+        "before-service-update-1.sqlite",
+    }
+    for idx in (0, 1):
+        assert not (backups_dir / f"before-service-update-{idx}.sqlite").exists()
+        assert not (backups_dir / f"before-service-update-{idx}.sqlite-wal").exists()
+        assert not (backups_dir / f"before-service-update-{idx}.sqlite-shm").exists()
+    assert not orphan_wal.exists()
+    for idx in range(2, 7):
+        assert (backups_dir / f"before-service-update-{idx}.sqlite").is_file()
+    assert (backups_dir / "before-service-update-6.sqlite-wal").is_file()
+    assert (backups_dir / "before-service-update-6.sqlite-shm").is_file()
+    for path in preserved:
+        assert path.is_file()
+
+
+def test_install_prunes_stale_releases_and_backups_only_after_healthy_start(tmp_path, monkeypatch, capsys):
+    source = fake_project(tmp_path / "source")
+    p = service.Locations(tmp_path / "user")
+    loaded = {"value": True}
+
+    releases_dir = p.base / "releases"
+    releases_dir.mkdir(parents=True)
+    for idx, name in enumerate(("old-1", "old-2", "prev-good")):
+        d = releases_dir / name
+        d.mkdir()
+        os.utime(d, (1000 + idx * 10, 1000 + idx * 10))
+    current_release = service.release_path(source, p)
+    current_release.mkdir(parents=True)
+
+    Store(p.data)
+    backups_dir = p.data / "backups"
+    backups_dir.mkdir(parents=True)
+    for idx in range(7):
+        snap = backups_dir / f"before-service-update-{idx}.sqlite"
+        snap.write_text(f"snap {idx}")
+        os.utime(snap, (1000 + idx * 10, 1000 + idx * 10))
+    milestone = backups_dir / "before-schema-3-keep.sqlite"
+    milestone.write_text("keep")
+
+    p.config.parent.mkdir(parents=True)
+    p.config.write_text("AXIOM_MODEL_API_KEY=private\n")
+    p.agent.parent.mkdir(parents=True)
+    p.agent.write_bytes(plistlib.dumps(service.launch_agent(p, releases_dir / "prev-good", 8000)))
+    p.metadata.write_text(json.dumps({"port": 8000, "release": str(releases_dir / "prev-good")}))
+
+    def execute(args, **kwargs):
+        args = list(map(str, args))
+        if "bootout" in args:
+            loaded["value"] = False
+        if "bootstrap" in args:
+            loaded["value"] = True
+        return SimpleNamespace(stdout="", stderr="", returncode=0)
+
+    monkeypatch.setattr(service, "execute", execute)
+    monkeypatch.setattr(service, "is_loaded", lambda *a: loaded["value"])
+    monkeypatch.setattr(service, "prepare_release", lambda *a: None)
+    monkeypatch.setattr(service, "stop_legacy", lambda *a: None)
+    monkeypatch.setattr(service, "wait_port_free", lambda *a: None)
+
+    # Failed health check must roll back without pruning old releases or pre-update backups.
+    monkeypatch.setattr(
+        service, "wait_healthy", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("Startup failed"))
+    )
+    with pytest.raises(RuntimeError, match="Startup failed"):
+        service.install(source, p)
+    assert (releases_dir / "old-1").is_dir() and (releases_dir / "old-2").is_dir()
+    assert (
+        len(list(backups_dir.glob("before-service-update-*.sqlite"))) == 8
+    )  # 7 seeded + 1 rollback snapshot
+    assert milestone.is_file()
+
+    # Successful install prunes stale releases (keeping active + 1 previous) and rotates update backups to 5.
+    monkeypatch.setattr(service, "wait_healthy", lambda *a, **k: {"pid": 456})
+    capsys.readouterr()
+    service.install(source, p)
+    stdout = capsys.readouterr().out
+    output = json.loads(stdout[stdout.index("{") :])
+    assert output["pruned"] == {"releases": 2, "update_backups": 4}
+    assert {d.name for d in releases_dir.iterdir()} == {current_release.name, "prev-good"}
+    assert len(list(backups_dir.glob("before-service-update-*.sqlite"))) == 5
+    assert milestone.is_file()
+    assert service.active_release_path(p) == current_release.resolve()
+
+
+def test_active_release_path_refuses_mismatched_metadata_and_plist(tmp_path):
+    p = service.Locations(tmp_path)
+    (p.base / "releases" / "rel-a").mkdir(parents=True)
+    (p.base / "releases" / "rel-b").mkdir(parents=True)
+    p.agent.parent.mkdir(parents=True)
+    p.metadata.write_text(json.dumps({"release": str(p.base / "releases" / "rel-a")}))
+    p.agent.write_bytes(plistlib.dumps({"WorkingDirectory": str(p.base / "releases" / "rel-b")}))
+    with pytest.raises(RuntimeError, match="different Axiom releases"):
+        service.active_release_path(p)

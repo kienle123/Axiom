@@ -6,14 +6,14 @@ import tarfile
 
 import httpx
 
-from backend.extraction import CompatibleProvider, OfflineProvider, chunked_extraction_windows
-from backend.source_tex import parse_tex
+from backend.extraction.providers import CompatibleProvider, OfflineProvider, chunked_extraction_windows
+from backend.sources.tex import parse_tex
 
 
 def _mock_transport(handler, monkeypatch):
     real_client = httpx.Client
     monkeypatch.setattr(
-        "backend.extraction.httpx.Client",
+        "backend.extraction.providers.httpx.Client",
         lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw),
     )
 

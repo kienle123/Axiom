@@ -10,7 +10,7 @@
     "lint:frontend": "eslint 'frontend/src/**/*.{ts,tsx}' && prettier --check 'frontend/src/**/*.{ts,tsx,css}'",
     "lint": "npm run lint:python && npm run lint:frontend",
     "format": ".venv/bin/ruff format backend tests scripts && prettier --write 'frontend/src/**/*.{ts,tsx,css}'",
-    "codegen:types": ".venv/bin/python scripts/generate_openapi.py --output /tmp/axiom-openapi.json && openapi-typescript /tmp/axiom-openapi.json -o frontend/src/api.generated.ts && rm -f /tmp/axiom-openapi.json",
+    "codegen:types": ".venv/bin/python scripts/dev/generate_openapi.py --output /tmp/axiom-openapi.json && openapi-typescript /tmp/axiom-openapi.json -o frontend/src/api.generated.ts && rm -f /tmp/axiom-openapi.json",
     "test": ".venv/bin/python -m pytest -q tests && node --test tests/*.test.mjs && vitest run --root frontend --config vitest.config.ts",
     "test:ui": "vitest run --root frontend --config vitest.config.ts",
     "test:frontend": "node --test tests/*.test.mjs",

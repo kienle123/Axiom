@@ -1,0 +1,241 @@
+# Domain-general configuration for offline extraction (`backend/extraction/`).
+# Any change here automatically invalidates the CPU analysis cache via SHA-256 fingerprint.
+
+[stopwords]
+experimental_extra = [
+  "into", "have", "been", "were", "which", "their", "these", "those",
+  "also", "both", "when", "where", "each", "such", "only", "than", "more",
+  "most", "other", "between", "using", "used", "based", "shown", "figure",
+  "table", "experiment", "experimental", "setup", "result", "results",
+  "model", "models", "method", "methods", "analysis", "value", "data",
+]
+acronym_stop = [
+  "e.g.", "i.e.", "et", "fig", "eq", "ref", "sec", "see", "vs", "etc",
+  "ed", "no", "al", "sd", "se",
+]
+
+[nlp]
+model = "en_core_web_sm"
+
+[nlp.facet_weights]
+definition = 1.0
+claim = 1.1
+figure_evidence = 1.40
+quantity_metric = 1.30
+method_apparatus_pointer = 1.35
+method_apparatus_prose = 1.25
+control_assumption = 1.25
+
+[nlp.role_priors.condition]
+assumption = 1.30
+hypothesis = 1.25
+theorem = 1.15
+lemma = 1.15
+proposition = 1.10
+definition = 1.10
+concept = 1.10
+paragraph = 0.90
+
+[nlp.role_priors.alias]
+theorem = 1.35
+lemma = 1.30
+proposition = 1.25
+corollary = 1.25
+hypothesis = 1.25
+claim = 1.15
+concept = 1.15
+paragraph = 0.75
+
+[nlp.role_priors.definition]
+definition = 1.35
+concept = 1.35
+assumption = 1.20
+equation = 1.20
+mathematical_relation = 1.20
+paragraph = 0.95
+
+[nlp.role_priors.claim]
+theorem = 1.15
+lemma = 1.15
+proposition = 1.10
+corollary = 1.05
+claim = 1.05
+proof = 1.00
+derivation = 1.05
+figure = 1.15
+table = 1.15
+evidence = 1.15
+experiment = 1.10
+method = 1.05
+paragraph = 0.90
+
+[nlp.role_priors.figure_evidence]
+figure = 1.45
+table = 1.45
+evidence = 1.35
+experiment = 1.15
+paragraph = 0.90
+
+[nlp.role_priors.quantity_metric]
+figure = 1.30
+table = 1.35
+evidence = 1.25
+experiment = 1.15
+experimental_claim = 1.15
+paragraph = 1.00
+
+[nlp.role_priors.method_apparatus]
+method = 1.35
+experiment = 1.25
+figure = 1.20
+paragraph = 1.00
+
+[nlp.role_priors.control_assumption]
+assumption = 1.35
+method = 1.20
+experiment = 1.20
+figure = 1.15
+paragraph = 0.95
+
+[experimental.quantity]
+relative_tolerance = 0.02
+sig_fig_factor = 0.55
+
+[experimental.si_units]
+# Length
+km = ["length", 1e3]
+m = ["length", 1.0]
+cm = ["length", 1e-2]
+mm = ["length", 1e-3]
+"µm" = ["length", 1e-6]
+"μm" = ["length", 1e-6]
+um = ["length", 1e-6]
+nm = ["length", 1e-9]
+pm = ["length", 1e-12]
+# Time
+h = ["time", 3600.0]
+hr = ["time", 3600.0]
+min = ["time", 60.0]
+s = ["time", 1.0]
+ms = ["time", 1e-3]
+"µs" = ["time", 1e-6]
+"μs" = ["time", 1e-6]
+us = ["time", 1e-6]
+ns = ["time", 1e-9]
+ps = ["time", 1e-12]
+fs = ["time", 1e-15]
+# Frequency
+thz = ["frequency", 1e12]
+ghz = ["frequency", 1e9]
+mhz = ["frequency", 1e6]
+khz = ["frequency", 1e3]
+hz = ["frequency", 1.0]
+# Temperature
+k = ["temperature", 1.0]
+mk = ["temperature", 1e-3]
+"µk" = ["temperature", 1e-6]
+"μk" = ["temperature", 1e-6]
+"°c" = ["celsius", 1.0]
+# Energy
+gev = ["energy", 1e9]
+mev_hi = ["energy", 1e6]
+kev = ["energy", 1e3]
+ev = ["energy", 1.0]
+mev = ["energy", 1e-3]
+"µev" = ["energy", 1e-6]
+"μev" = ["energy", 1e-6]
+# Power
+kw = ["power", 1e3]
+w = ["power", 1.0]
+mw = ["power", 1e-3]
+"µw" = ["power", 1e-6]
+"μw" = ["power", 1e-6]
+nw = ["power", 1e-9]
+# Voltage & Current
+v = ["voltage", 1.0]
+mv = ["voltage", 1e-3]
+"µv" = ["voltage", 1e-6]
+"μv" = ["voltage", 1e-6]
+a = ["current", 1.0]
+ma = ["current", 1e-3]
+"µa" = ["current", 1e-6]
+"μa" = ["current", 1e-6]
+na = ["current", 1e-9]
+# Magnetic Field
+t = ["magnetic_field", 1.0]
+mt = ["magnetic_field", 1e-3]
+"µt" = ["magnetic_field", 1e-6]
+"μt" = ["magnetic_field", 1e-6]
+# Pressure
+gpa = ["pressure", 1e9]
+mpa = ["pressure", 1e6]
+kpa = ["pressure", 1e3]
+pa = ["pressure", 1.0]
+mbar = ["pressure", 100.0]
+bar = ["pressure", 1e5]
+# Concentration
+molar = ["concentration", 1.0]
+mm_conc = ["concentration", 1e-3]
+"µm_conc" = ["concentration", 1e-6]
+nm_conc = ["concentration", 1e-9]
+# Mass & Ratio
+kg = ["mass", 1e3]
+g = ["mass", 1.0]
+mg = ["mass", 1e-3]
+"µg" = ["mass", 1e-6]
+"μg" = ["mass", 1e-6]
+db = ["decibel", 1.0]
+"%" = ["percent", 1.0]
+
+[experimental.verbs]
+contrast = [
+  "violate", "rule", "reject", "exclude", "contradict", "outperform",
+  "surpass", "exceed", "refute", "falsify", "deviate",
+]
+support = ["agree", "confirm", "match", "support"]
+contrast_conjunctions = ["while", "whereas", "although", "though", "but", "however", "yet"]
+
+[experimental.zoning]
+min_sentence_length = 28
+min_zone_score = 1.8
+min_selection_score = 2.0
+previous_work_damping = 0.4
+
+[experimental.zoning.weights]
+hypothesis_cue = 2.2
+hypothesis_bound = 1.6
+apparatus_cue = 2.2
+apparatus_parameter = 0.6
+control_cue = 2.4
+statistical_cue = 2.8
+observation_cue = 2.3
+observation_measurement = 1.4
+observation_figure_ref = 0.7
+interpretation_cue = 2.2
+interpretation_contradicts = 0.9
+
+[experimental.zoning.section_bonuses]
+methods_apparatus = 0.7
+methods_statistical = 0.4
+results_observation = 0.5
+discussion_interpretation = 0.5
+
+[experimental.gating]
+min_measurements_with_context = 2
+min_data_figures_with_measurements = 1
+min_proc_hits_with_measurements = 2
+min_data_figures_alone = 2
+min_proc_hits_with_figures = 1
+min_proc_hits_with_section = 2
+
+[experimental.selection]
+max_total_nodes = 24
+bonus_figure_ref = 0.8
+bonus_measurement = 0.7
+bonus_methods_ref = 0.5
+
+[experimental.consolidation]
+quantity_min_shared_terms = 1
+quantity_min_jaccard = 0.14
+cross_unit_min_jaccard = 0.42
+contradiction_min_shared_terms = 3

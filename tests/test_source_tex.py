@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.main import create_app
-from backend.source_tex import parse_tex
+from backend.sources.tex import parse_tex
 
 ARXIV_ID = "1234.56789v1"
 LEMMA = "The ordered sequence remains uniformly bounded on every compact interval."
@@ -42,7 +42,7 @@ def test_opt_in_tex_import_recovers_a_pdf_backed_link_and_allows_baseline(tmp_pa
     upload.raise_for_status()
     url = "/api/documents/" + upload.json()["id"]
     calls = []
-    monkeypatch.setattr("backend.source_tex.download_tex", lambda identity: calls.append(identity) or TEX)
+    monkeypatch.setattr("backend.sources.tex.download_tex", lambda identity: calls.append(identity) or TEX)
     before = client.get("/api/export").json()["tables"]
     assert client.post(url + "/source-tex", json={}).status_code == 422
     assert not calls
@@ -146,8 +146,8 @@ def test_first_class_tex_parses_header_links_multiref_proofs_and_will_future(tmp
     assert proof["goal_labels"] == ["thm:formal"]
     assert set(proof["premise_labels"]) == {"lem:a", "lem:b"}
 
-    from backend.models import Anchor, ExtractedEdge, ExtractedNode, Extraction, NodeType
-    from backend.source_tex import add_tex_edges
+    from backend.core.models import Anchor, ExtractedEdge, ExtractedNode, Extraction, NodeType
+    from backend.sources.tex import add_tex_edges
 
     ext = Extraction(
         paper_kind="proof",

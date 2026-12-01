@@ -23,17 +23,17 @@ import pymupdf
 import uvicorn
 from fastapi.testclient import TestClient
 
-from backend import backups
-from backend.backups import build_archive, verify_archive
-from backend.locations import application_support
+from backend.core.locations import application_support
+from backend.core.models import Extraction
+from backend.core.store import DATABASE_VERSION
+from backend.extraction.indices import search_tokens
+from backend.extraction.pipeline import analyze
 from backend.main import create_app
-from backend.migration import file_hash, inspect_workspace, present_tables, readonly_database
-from backend.models import Extraction
-from backend.offline_indices import search_tokens
-from backend.offline_pipeline import analyze
+from backend.retrieval.semantic_retrieval import offline_support_evidence
 from backend.run import workspace_lock
-from backend.semantic_retrieval import offline_support_evidence
-from backend.store import DATABASE_VERSION
+from backend.workspace import backups
+from backend.workspace.backups import build_archive, verify_archive
+from backend.workspace.migration import file_hash, inspect_workspace, present_tables, readonly_database
 
 FIXTURES = (
     "navigation",
@@ -203,7 +203,7 @@ def _serve_fixture(args: argparse.Namespace) -> None:
         root = Path(tempfile.mkdtemp(prefix="axiom-rendering-qa-"))
         archive = root / "source-snapshot.zip"
         build_archive(args.source_data, archive)
-        restore = _load_module("axiom_restore", ROOT / "scripts/backup_workspace.py")
+        restore = _load_module("axiom_restore", ROOT / "scripts/ops/backup_workspace.py")
         restore.extract_verified(archive, root / "data")
         out = args.output or (ROOT / "output/rendering-audit")
         _write_qa_state(out, {"workspace": str(root / "data"), "port": port})
@@ -265,7 +265,7 @@ def _verify_install(args: argparse.Namespace) -> None:
     root = base / "data"
     if args.install:
         subprocess.run(
-            [str(ROOT / ".venv/bin/python"), "scripts/macos_service.py", "install", "--takeover-existing"],
+            [str(ROOT / ".venv/bin/python"), "scripts/macos/service.py", "install", "--takeover-existing"],
             cwd=ROOT,
             check=True,
         )
@@ -322,7 +322,7 @@ def _verify_install(args: argparse.Namespace) -> None:
             backup_result = resp.json()
             archive = Path(backup_result["path"])
             manifest = verify_archive(archive)
-            restore = _load_module("axiom_backup_cli", ROOT / "scripts/backup_workspace.py")
+            restore = _load_module("axiom_backup_cli", ROOT / "scripts/ops/backup_workspace.py")
             with tempfile.TemporaryDirectory(prefix="axiom-restore-audit-") as temporary:
                 restored = Path(temporary) / "data"
                 restore.extract_verified(archive, restored)
@@ -354,7 +354,7 @@ def _verify_install(args: argparse.Namespace) -> None:
 
 
 def _audit_upgrade(args: argparse.Namespace) -> None:
-    restore = _load_module("axiom_restore", ROOT / "scripts/backup_workspace.py")
+    restore = _load_module("axiom_restore", ROOT / "scripts/ops/backup_workspace.py")
     with tempfile.TemporaryDirectory(prefix="axiom-graph-upgrade-") as temporary:
         root = Path(temporary)
         archive = root / "snapshot.zip"

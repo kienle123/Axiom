@@ -2,7 +2,7 @@
 
 import pymupdf
 
-from backend.parsing import PARSER_VERSION, parse_pdf
+from backend.core.parsing import PARSER_VERSION, parse_pdf
 
 
 def test_two_column_layout_preserves_column_reading_order():
