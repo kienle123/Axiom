@@ -17,7 +17,7 @@ BUNDLE_ID = "local.axiom.launcher"
 
 
 def run(arguments, *, env=None):
-    subprocess.run([str(x) for x in arguments], check=True, env=env)
+    subprocess.run([str(x) for x in arguments], check=True, env=env)  # noqa: S603
 
 
 def build(output: Path):

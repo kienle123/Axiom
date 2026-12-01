@@ -278,7 +278,7 @@ def test_offline_benchmark_cli_metrics():
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    proc = subprocess.run(
+    proc = subprocess.run(  # noqa: S603
         [sys.executable, str(root / "scripts/qa/verify.py"), "benchmark-offline"],
         capture_output=True,
         text=True,

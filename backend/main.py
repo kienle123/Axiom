@@ -141,7 +141,7 @@ def create_app(data_dir: Path | None = None, *, allow_test_host: bool | None = N
 
     def require(db, table, entity):
         table_name = validated_table(table)
-        row = db.execute(f"SELECT * FROM {table_name} WHERE id=?", (entity,)).fetchone()
+        row = db.execute(f"SELECT * FROM {table_name} WHERE id=?", (entity,)).fetchone()  # noqa: S608
         if row is None:
             raise HTTPException(404, "Record not found")
         return dict(row)
@@ -672,7 +672,8 @@ def create_app(data_dir: Path | None = None, *, allow_test_host: bool | None = N
                 chunk = proposal_ids[i : i + 900]
                 placeholders = ",".join("?" for _ in chunk)
                 for pr in db.execute(
-                    f"SELECT id, payload, version FROM proposals WHERE id IN ({placeholders})", chunk
+                    f"SELECT id, payload, version FROM proposals WHERE id IN ({placeholders})",  # noqa: S608
+                    chunk,
                 ):
                     origin_proposals[pr["id"]] = dict(pr)
 
@@ -854,8 +855,12 @@ def create_app(data_dir: Path | None = None, *, allow_test_host: bool | None = N
                             422, f"This type conflicts with an existing {edge['type']} connection: {exc}"
                         ) from exc
             version = row["version"] + 1
-            table = validated_table("proposals" if pending else "nodes")
-            db.execute(f"UPDATE {table} SET payload=?,version=? WHERE id=?", (dump(after), version, node_id))
+            if pending:
+                db.execute(
+                    "UPDATE proposals SET payload=?,version=? WHERE id=?", (dump(after), version, node_id)
+                )
+            else:
+                db.execute("UPDATE nodes SET payload=?,version=? WHERE id=?", (dump(after), version, node_id))
             revision(
                 db,
                 node_id,
@@ -930,7 +935,10 @@ def create_app(data_dir: Path | None = None, *, allow_test_host: bool | None = N
                 "schema_version": "3.0",
                 "exported_at": now(),
                 "tables": {
-                    table: [dict(r) for r in db.execute(f"SELECT * FROM {validated_table(table)}")]
+                    table: [
+                        dict(r)
+                        for r in db.execute(f"SELECT * FROM {validated_table(table)}")  # noqa: S608
+                    ]
                     for table in ALL_TABLES
                 },
                 "documents_included": False,

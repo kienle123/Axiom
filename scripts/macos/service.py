@@ -84,7 +84,7 @@ class Locations:
 
 
 def execute(arguments, *, check=True, cwd=None):
-    return subprocess.run(
+    return subprocess.run(  # noqa: S603
         [str(x) for x in arguments],
         cwd=cwd,
         check=check,
@@ -675,7 +675,7 @@ def main(argv=None):
             arguments.extend(
                 [str(locations.logs / "application.log"), str(locations.logs / "launchd.stderr.log")]
             )
-            raise SystemExit(subprocess.call(arguments))
+            raise SystemExit(subprocess.call(arguments))  # noqa: S603
         elif args.command == "prune":
             with installer_lock(locations):
                 active = active_release_path(locations)

@@ -316,7 +316,7 @@ def test_install_is_repeatable_and_preserves_newer_research(tmp_path, monkeypatc
 
 def test_runner_rejects_duplicate_workspace_before_binding(tmp_path):
     with workspace_lock(tmp_path):
-        result = subprocess.run(
+        result = subprocess.run(  # noqa: S603
             [sys.executable, "-m", "backend.run", "--data-dir", str(tmp_path), "--port", "8765"],
             cwd=ROOT,
             capture_output=True,

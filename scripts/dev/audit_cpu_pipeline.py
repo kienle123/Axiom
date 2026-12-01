@@ -39,7 +39,8 @@ def audit(data_dir, output):
         return {
             t: hashlib.sha256(
                 json.dumps(
-                    [tuple(r) for r in db.execute(f'SELECT * FROM "{t}" ORDER BY rowid')], ensure_ascii=False
+                    [tuple(r) for r in db.execute(f'SELECT * FROM "{t}" ORDER BY rowid')],  # noqa: S608
+                    ensure_ascii=False,
                 ).encode()
             ).hexdigest()
             for t in tables
@@ -147,7 +148,8 @@ def audit(data_dir, output):
         )
     with connect() as db:
         after = snapshot(db)
-    assert before == after, "Canonical scientific data changed during the read-only audit"
+    if before != after:
+        raise RuntimeError("Canonical scientific data changed during the read-only audit")
     report = {
         "canonical_tables_unchanged": before == after,
         "canonical_table_digests": before,

@@ -47,7 +47,8 @@ def fixture(tmp_path, monkeypatch):
 def table_rows(root):
     with readonly_database(root / "knowledge.sqlite") as db:
         return {
-            table: db.execute(f'SELECT * FROM "{table}" ORDER BY rowid').fetchall() for table in ALL_TABLES
+            table: db.execute(f'SELECT * FROM "{table}" ORDER BY rowid').fetchall()  # noqa: S608
+            for table in ALL_TABLES
         }
 
 

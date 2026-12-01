@@ -125,10 +125,10 @@ def test_h2_l2_security_headers_pdf_sandbox_and_docs_disabled_by_default(tmp_pat
 def test_h3_store_enforces_private_permissions_on_workspace_db_and_pdfs(tmp_path):
     root = tmp_path / "private-ws"
     root.mkdir(mode=0o755)
-    os.chmod(root, 0o755)
+    os.chmod(root, 0o755)  # noqa: S103
     docs_dir = root / "documents"
     docs_dir.mkdir(mode=0o755)
-    os.chmod(docs_dir, 0o755)
+    os.chmod(docs_dir, 0o755)  # noqa: S103
 
     store = Store(root)
     assert (root.stat().st_mode & 0o777) == 0o700

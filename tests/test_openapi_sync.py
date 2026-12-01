@@ -45,5 +45,5 @@ def test_unified_qa_cli_help_succeeds():
     script = ROOT / "scripts/qa/verify.py"
     assert script.exists()
     for args in (["--help"], ["serve", "--help"], ["verify-install", "--help"], ["audit-upgrade", "--help"]):
-        proc = subprocess.run([sys.executable, str(script), *args], capture_output=True, text=True)
+        proc = subprocess.run([sys.executable, str(script), *args], capture_output=True, text=True)  # noqa: S603
         assert proc.returncode == 0, proc.stderr

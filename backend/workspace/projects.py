@@ -50,7 +50,7 @@ class MapEdgeEdit(StrictModel):
 def register_projects(app, store):
     def require(db, table, identity):
         table_name = validated_table(table)
-        row = db.execute(f"SELECT * FROM {table_name} WHERE id=?", (identity,)).fetchone()
+        row = db.execute(f"SELECT * FROM {table_name} WHERE id=?", (identity,)).fetchone()  # noqa: S608
         if not row:
             raise HTTPException(404, "Record not found")
         return dict(row)

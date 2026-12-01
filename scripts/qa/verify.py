@@ -49,7 +49,10 @@ FIXTURES = (
 def _snapshot_rows(db_path: Path) -> dict[str, list[tuple]]:
     with readonly_database(db_path) as db:
         return {
-            table: [tuple(r) for r in db.execute(f'SELECT * FROM "{table}" ORDER BY rowid').fetchall()]
+            table: [
+                tuple(r)
+                for r in db.execute(f'SELECT * FROM "{table}" ORDER BY rowid').fetchall()  # noqa: S608
+            ]
             for table in present_tables(db)
         }
 
@@ -264,7 +267,7 @@ def _verify_install(args: argparse.Namespace) -> None:
     base = application_support()
     root = base / "data"
     if args.install:
-        subprocess.run(
+        subprocess.run(  # noqa: S603
             [str(ROOT / ".venv/bin/python"), "scripts/macos/service.py", "install", "--takeover-existing"],
             cwd=ROOT,
             check=True,
@@ -404,7 +407,7 @@ def _audit_extractions(args: argparse.Namespace) -> None:
         data_dir = Path(health["data_dir"]).resolve()
         if "workspace" in state:
             assert data_dir == Path(state["workspace"]).resolve(), "Workspace mismatch"
-        assert "qa" in data_dir.name.lower() or "/tmp" in str(data_dir), (
+        assert "qa" in data_dir.name.lower() or "/tmp" in str(data_dir), (  # noqa: S108
             "Refusing to extract into a non-QA workspace"
         )
         for paper in client.get("/api/documents").json():

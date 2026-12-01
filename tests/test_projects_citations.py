@@ -249,7 +249,10 @@ def test_schema_upgrade_is_backed_up_and_preserves_scientific_records(tmp_path):
     d = paper(client)
     assert client.post(f"/api/documents/{d['id']}/extract", json={}).status_code == 200
     with sqlite3.connect(root / "knowledge.sqlite") as db:
-        before = {t: db.execute(f"SELECT * FROM {t} ORDER BY rowid").fetchall() for t in LEGACY_TABLES}
+        before = {
+            t: db.execute(f"SELECT * FROM {t} ORDER BY rowid").fetchall()  # noqa: S608
+            for t in LEGACY_TABLES
+        }
         for table in reversed(PROJECT_TABLES):
             db.execute(f"DROP TABLE {table}")
         db.execute("PRAGMA user_version=1")
@@ -261,7 +264,8 @@ def test_schema_upgrade_is_backed_up_and_preserves_scientific_records(tmp_path):
         assert db.execute("PRAGMA user_version").fetchone()[0] == 1
     with sqlite3.connect(root / "knowledge.sqlite") as db:
         assert {
-            t: db.execute(f"SELECT * FROM {t} ORDER BY rowid").fetchall() for t in LEGACY_TABLES
+            t: db.execute(f"SELECT * FROM {t} ORDER BY rowid").fetchall()  # noqa: S608
+            for t in LEGACY_TABLES
         } == before
     TestClient(create_app(root))
     assert len(list((root / "backups").glob("before-schema-3-*.sqlite"))) == 1

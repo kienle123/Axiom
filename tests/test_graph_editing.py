@@ -348,7 +348,7 @@ def test_schema_two_upgrade_preserves_every_old_row_and_creates_one_backup(works
     root = app.state.store.root
     with sqlite3.connect(root / "knowledge.sqlite") as db:
         old = {
-            t: db.execute(f'SELECT * FROM "{t}" ORDER BY rowid').fetchall()
+            t: db.execute(f'SELECT * FROM "{t}" ORDER BY rowid').fetchall()  # noqa: S608
             for t in ALL_TABLES
             if t not in GRAPH_TABLES
         }
@@ -357,7 +357,10 @@ def test_schema_two_upgrade_preserves_every_old_row_and_creates_one_backup(works
     reopened = TestClient(create_app(root))
     assert reopened.get("/api/health").json()["database_schema_version"] == 3
     with sqlite3.connect(root / "knowledge.sqlite") as db:
-        assert {t: db.execute(f'SELECT * FROM "{t}" ORDER BY rowid').fetchall() for t in old} == old
+        assert {
+            t: db.execute(f'SELECT * FROM "{t}" ORDER BY rowid').fetchall()  # noqa: S608
+            for t in old
+        } == old
         assert db.execute("SELECT count(*) FROM graph_customizations").fetchone()[0] == 0
     assert len(list((root / "backups").glob("before-schema-3-*.sqlite"))) == 1
     TestClient(create_app(root))
