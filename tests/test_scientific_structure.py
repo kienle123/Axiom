@@ -123,7 +123,7 @@ def test_reextraction_uses_original_proposal_to_identify_a_saved_rewording(api, 
 
 
 def test_reconcile_existing_proposals_keeps_edits_and_reconnects_evidence(api, monkeypatch):
-    monkeypatch.setattr("backend.main.discard_superseded_extractions", lambda *args: None)
+    monkeypatch.setattr("backend.api.extraction.discard_superseded_extractions", lambda *args: None)
     doc, original, _ = proposed(api)
     last = api.post(f"/api/documents/{doc['id']}/extract", json={}).json()["id"]
     current = api.get("/api/graph").json()

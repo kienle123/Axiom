@@ -2,7 +2,7 @@
 
 Run scripts from the repository root with `.venv/bin/python scripts/<folder>/<script>.py`.
 
-- `macos/`: macOS service and launcher tooling (`service.py`, `build_launcher.py`, `Launcher.m`, `LauncherIcon.m`).
+- `macos/`: macOS service and launcher tooling (`service.py`, `releases.py`, `credentials.py`, `build_launcher.py`, `Launcher.m`, `LauncherIcon.m`).
 - `ops/`: workspace operations (`backup_workspace.py`, `run-local.sh`); see `docs/BACKUPS.md`.
 - `dev/`: developer audits and schema utilities (`generate_openapi.py`, `audit_cpu_pipeline.py`, `audit_semantic_retrieval.py`).
 - `qa/`: isolated browser QA and verification CLI (`verify.py`, `check-*.mjs`):
