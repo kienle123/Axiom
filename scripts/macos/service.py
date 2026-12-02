@@ -121,8 +121,8 @@ def health(port, *, token: str | None = None):
 
 def wait_healthy(locations, port, *, previous_pid=None, seconds=35):
     deadline = time.monotonic() + seconds
-    token = read_auth_token(locations.data)
     while time.monotonic() < deadline:
+        token = read_auth_token(locations.data)
         status = health(port, token=token)
         if (
             status
@@ -524,15 +524,17 @@ def main(argv=None):
         elif args.command == "token":
             print(load_or_create_auth_token(locations.data))
         elif args.command == "rotate-token":
-            rotate_auth_token(locations.data)
             restarted = False
             if is_loaded(locations) and locations.agent.is_file():
                 saved = metadata(locations)
                 port = saved.get("port", DEFAULT_PORT)
                 previous = health(port, token=read_auth_token(locations.data))
+                rotate_auth_token(locations.data)
                 execute(["/bin/launchctl", "kill", "SIGTERM", locations.target])
                 wait_healthy(locations, port, previous_pid=previous.get("pid") if previous else None)
                 restarted = True
+            else:
+                rotate_auth_token(locations.data)
             print(json.dumps({"rotated": True, "restarted": restarted}, indent=2))
         elif args.command == "set-api-key":
             raw_key = (
