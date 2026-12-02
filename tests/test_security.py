@@ -315,3 +315,234 @@ def test_l1_l3_sql_allowlist_and_project_docs_relative_links():
     for doc in ("PROJECT/DECISIONS.md", "PROJECT/ISSUES.md"):
         assert "file:///Users/" not in (ROOT / doc).read_text(encoding="utf-8")
     assert "file:///Users/<user>/" not in (ROOT / "PROJECT/SECURITY.md").read_text(encoding="utf-8")
+
+
+def test_h1_phase2_session_auth_tokens_cookies_csrf_and_rotation(tmp_path):
+    from backend.core.auth import AUTH_FILE_NAME, rotate_auth_token
+
+    data_dir = tmp_path / "data"
+    app = create_app(data_dir, allow_test_host=False, require_auth=True)
+    client = TestClient(app, base_url="http://127.0.0.1:8000")
+
+    token_file = data_dir / AUTH_FILE_NAME
+    assert token_file.is_file()
+    assert (token_file.stat().st_mode & 0o777) == 0o600
+    token = token_file.read_text(encoding="utf-8").strip()
+
+    # Spoofed same-origin browser headers alone must not bypass local auth.
+    spoofed = {
+        "Host": "127.0.0.1:8000",
+        "Origin": "http://127.0.0.1:8000",
+        "Sec-Fetch-Site": "same-origin",
+    }
+    assert client.get("/api/health", headers=spoofed).status_code == 401
+    assert client.get("/api/export", headers=spoofed).status_code == 401
+    assert client.post("/api/projects", headers=spoofed, json={"name": "Blocked"}).status_code == 401
+
+    status = client.get("/api/auth/status", headers=spoofed)
+    assert status.status_code == 200
+    assert status.json() == {"auth_required": True, "authenticated": False}
+    assert status.headers.get("cache-control") == "no-store"
+
+    # Direct token headers work for CLI/service scripts without Origin.
+    assert (
+        client.get("/api/health", headers={"Host": "127.0.0.1:8000", "X-Axiom-Token": "wrong"}).status_code
+        == 401
+    )
+    assert (
+        client.get("/api/health", headers={"Host": "127.0.0.1:8000", "X-Axiom-Token": token}).status_code
+        == 200
+    )
+    created = client.post(
+        "/api/projects",
+        headers={"Host": "127.0.0.1:8000", "Authorization": f"Bearer {token}"},
+        json={"name": "CLI Auth Project"},
+    )
+    assert created.status_code == 201
+
+    # Browser login issues HttpOnly session cookie + non-HttpOnly CSRF cookie.
+    bad_login = client.post("/api/auth/session", headers=spoofed, json={"token": "wrong-token"})
+    assert bad_login.status_code == 401
+
+    login = client.post("/api/auth/session", headers=spoofed, json={"token": token})
+    assert login.status_code == 200
+    assert login.json() == {"authenticated": True}
+    set_cookie_header = " ".join(login.headers.get_list("set-cookie"))
+    assert "axiom_session=" in set_cookie_header and "HttpOnly" in set_cookie_header
+    assert "axiom_csrf=" in set_cookie_header
+    csrf_cookie = client.cookies.get("axiom_csrf")
+    assert csrf_cookie
+
+    # Authenticated reads succeed with session cookie, while writes enforce X-Axiom-CSRF.
+    assert client.get("/api/health", headers=spoofed).status_code == 200
+    assert client.get("/api/export", headers=spoofed).status_code == 200
+    assert client.post("/api/projects", headers=spoofed, json={"name": "No CSRF"}).status_code == 403
+    assert (
+        client.post(
+            "/api/projects",
+            headers={**spoofed, "X-Axiom-CSRF": "wrong-csrf"},
+            json={"name": "Wrong CSRF"},
+        ).status_code
+        == 403
+    )
+    ok_write = client.post(
+        "/api/projects",
+        headers={**spoofed, "X-Axiom-CSRF": csrf_cookie},
+        json={"name": "Browser CSRF Project"},
+    )
+    assert ok_write.status_code == 201
+
+    # Logout invalidates client cookies.
+    assert (
+        client.post(
+            "/api/auth/logout",
+            headers={**spoofed, "X-Axiom-CSRF": csrf_cookie},
+        ).status_code
+        == 200
+    )
+    assert client.get("/api/health", headers=spoofed).status_code == 401
+
+    # Rotating the master token invalidates previously issued cookies and tokens.
+    relogin = client.post("/api/auth/session", headers=spoofed, json={"token": token})
+    assert relogin.status_code == 200
+    new_token = rotate_auth_token(data_dir)
+    assert new_token != token
+    restarted_app = create_app(data_dir, allow_test_host=False, require_auth=True)
+    restarted_client = TestClient(restarted_app, base_url="http://127.0.0.1:8000")
+    restarted_client.cookies.update(client.cookies)
+    assert restarted_client.get("/api/health", headers=spoofed).status_code == 401
+    assert (
+        restarted_client.get(
+            "/api/health",
+            headers={"Host": "127.0.0.1:8000", "X-Axiom-Token": token},
+        ).status_code
+        == 401
+    )
+    assert (
+        restarted_client.get(
+            "/api/health",
+            headers={"Host": "127.0.0.1:8000", "X-Axiom-Token": new_token},
+        ).status_code
+        == 200
+    )
+
+
+def test_h3_phase2_keychain_helpers_and_service_migration(tmp_path, monkeypatch):
+    from backend.core import secrets as core_secrets
+
+    calls: list[dict] = []
+    keychain_store: dict[tuple[str, str], str] = {}
+
+    def fake_run(cmd, *, input=None, capture_output=True, text=True, check=False, timeout=5):
+        calls.append({"cmd": cmd, "input": input})
+        if cmd[1] == "-i":
+            line = (input or "").strip()
+            parts = line.split()
+            svc = parts[parts.index("-s") + 1]
+            acct = parts[parts.index("-a") + 1]
+            hex_val = parts[parts.index("-X") + 1]
+            keychain_store[(svc, acct)] = bytes.fromhex(hex_val).decode("utf-8")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        if cmd[1] == "find-generic-password":
+            svc = cmd[cmd.index("-s") + 1]
+            acct = cmd[cmd.index("-a") + 1]
+            if (svc, acct) in keychain_store:
+                return SimpleNamespace(returncode=0, stdout=keychain_store[(svc, acct)] + "\n", stderr="")
+            return SimpleNamespace(
+                returncode=44, stdout="", stderr="SecKeychainSearchCopyNext: item not found"
+            )
+        if cmd[1] == "delete-generic-password":
+            svc = cmd[cmd.index("-s") + 1]
+            acct = cmd[cmd.index("-a") + 1]
+            removed = keychain_store.pop((svc, acct), None) is not None
+            return SimpleNamespace(returncode=0 if removed else 44, stdout="", stderr="")
+        raise AssertionError(f"Unexpected security command: {cmd}")
+
+    monkeypatch.setattr(core_secrets, "keychain_supported", lambda: True)
+    monkeypatch.setattr(core_secrets.subprocess, "run", fake_run)
+
+    sample_api_key = "sk-test-keychain-!@#"  # noqa: S105
+    core_secrets.set_keychain_secret(sample_api_key)
+    assert calls and calls[-1]["cmd"] == ["/usr/bin/security", "-i"]
+    assert all(sample_api_key not in arg for arg in calls[-1]["cmd"])
+    assert sample_api_key.encode("utf-8").hex() in (calls[-1]["input"] or "")
+    assert core_secrets.get_keychain_secret() == sample_api_key
+
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    monkeypatch.delenv("AXIOM_MODEL_API_KEY", raising=False)
+    assert core_secrets.resolve_model_api_key() == sample_api_key
+    assert core_secrets.model_api_key_source() == "keychain"
+
+    monkeypatch.setenv("AXIOM_MODEL", "mock-model")
+    monkeypatch.setenv("AXIOM_MODEL_BASE_URL", "http://127.0.0.1:1234/v1")
+    provider = CompatibleProvider()
+    assert provider.key == sample_api_key
+
+    monkeypatch.setenv("AXIOM_MODEL_API_KEY", "env-override-key")
+    assert core_secrets.resolve_model_api_key() == "env-override-key"
+    assert core_secrets.model_api_key_source() == "env"
+
+    assert core_secrets.delete_keychain_secret() is True
+    assert core_secrets.get_keychain_secret() is None
+
+    # Verify service.py migrate_api_key moves plaintext .env secrets into Keychain cleanly.
+    spec_svc = importlib.util.spec_from_file_location(
+        "axiom_service_cli_phase2", ROOT / "scripts/macos/service.py"
+    )
+    svc = importlib.util.module_from_spec(spec_svc)
+    spec_svc.loader.exec_module(svc)
+
+    home = tmp_path / "home"
+    locations = svc.Locations(home)
+    locations.config.parent.mkdir(parents=True, mode=0o700)
+    locations.config.write_text("AXIOM_MODEL=gpt-test\nAXIOM_MODEL_API_KEY=migrated-secret-xyz\n")
+    os.chmod(locations.config, 0o600)
+
+    result = svc.migrate_api_key(locations)
+    assert result == {"migrated": True, "stored": "keychain", "env_cleaned": True}
+    assert core_secrets.get_keychain_secret() == "migrated-secret-xyz"
+    assert "migrated-secret-xyz" not in locations.config.read_text(encoding="utf-8")
+    assert "AXIOM_MODEL_API_KEY" not in locations.config.read_text(encoding="utf-8")
+    assert (locations.config.stat().st_mode & 0o777) == 0o600
+
+
+def test_l4_phase2_uvicorn_access_log_redacts_query_strings(tmp_path):
+    import logging
+
+    from backend.run import RedactQueryStringFilter, console_log_configuration, log_configuration
+
+    log_filter = RedactQueryStringFilter()
+    record = logging.LogRecord(
+        name="uvicorn.access",
+        level=logging.INFO,
+        pathname=__file__,
+        lineno=1,
+        msg='%s - "%s %s HTTP/%s" %d',
+        args=("127.0.0.1:54321", "GET", "/api/graph?q=secret+physics+query&limit=50", "1.1", 200),
+        exc_info=None,
+    )
+    assert log_filter.filter(record) is True
+    formatted = record.getMessage()
+    assert "/api/graph?<redacted>" in formatted
+    assert "secret" not in formatted and "physics" not in formatted
+
+    raw_record = logging.LogRecord(
+        name="uvicorn.access",
+        level=logging.INFO,
+        pathname=__file__,
+        lineno=1,
+        msg='127.0.0.1 - "GET /api/documents/abc/analysis/search?q=sensitive HTTP/1.1" 200',
+        args=(),
+        exc_info=None,
+    )
+    assert log_filter.filter(raw_record) is True
+    assert "/api/documents/abc/analysis/search?<redacted>" in raw_record.getMessage()
+    assert "sensitive" not in raw_record.getMessage()
+
+    file_cfg = log_configuration(tmp_path / "logs")
+    assert "redact_query" in file_cfg["filters"]
+    assert "redact_query" in file_cfg["loggers"]["uvicorn.access"]["filters"]
+
+    console_cfg = console_log_configuration()
+    assert "redact_query" in console_cfg["filters"]
+    assert "redact_query" in console_cfg["loggers"]["uvicorn.access"]["filters"]

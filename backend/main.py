@@ -12,8 +12,19 @@ import pymupdf
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import ValidationError
+from pydantic import Field, ValidationError
 
+from .core.auth import (
+    CSRF_COOKIE_NAME,
+    CSRF_HEADER,
+    SESSION_COOKIE_NAME,
+    extract_header_token,
+    issue_session_cookies,
+    load_or_create_auth_token,
+    verify_auth_token,
+    verify_csrf_token,
+    verify_session_cookie,
+)
 from .core.locations import data_directory
 from .core.models import (
     SCHEMA_VERSION,
@@ -24,9 +35,11 @@ from .core.models import (
     ManualNode,
     NodeType,
     Review,
+    StrictModel,
     validate_relationship_roles,
 )
 from .core.parsing import normalize, parse_pdf
+from .core.secrets import model_api_key_source
 from .core.store import ALL_TABLES, DATABASE_VERSION, Store, dump, now, revision, uid, validated_table
 from .extraction.duplicates import (
     existing_relationships,
@@ -75,8 +88,18 @@ _APP_CSP = (
 )
 
 
-def create_app(data_dir: Path | None = None, *, allow_test_host: bool | None = None):
+_AUTH_EXEMPT_PATHS = frozenset({"/api/auth/status", "/api/auth/session", "/api/auth/logout"})
+
+
+class SessionLoginRequest(StrictModel):
+    token: str = Field(min_length=1, max_length=512)
+
+
+def create_app(
+    data_dir: Path | None = None, *, allow_test_host: bool | None = None, require_auth: bool | None = None
+):
     test_host_allowed = ("PYTEST_CURRENT_TEST" in os.environ) if allow_test_host is None else allow_test_host
+    auth_required = ("PYTEST_CURRENT_TEST" not in os.environ) if require_auth is None else require_auth
     docs_enabled = os.getenv("AXIOM_ENABLE_DOCS", "").strip().lower() in {"1", "true", "yes"}
     app = FastAPI(
         title="Axiom local research workspace",
@@ -86,50 +109,15 @@ def create_app(data_dir: Path | None = None, *, allow_test_host: bool | None = N
         openapi_url="/openapi.json" if docs_enabled else None,
     )
     store = Store(data_directory(data_dir))
+    auth_token = load_or_create_auth_token(store.root)
     app.state.store = store
+    app.state.auth_token = auth_token
+    app.state.auth_required = auth_required
     page_cache: OrderedDict[tuple[str, int], bytes] = OrderedDict()
     page_cache_lock = threading.Lock()
     max_page_cache = 64
 
-    @app.middleware("http")
-    async def local_only(request: Request, call_next):
-        # Loopback binding plus strict Host/Origin/Fetch-Metadata checks guard the local API.
-        host = request.url.hostname
-        allowed_hosts = {"127.0.0.1", "localhost", "::1"}
-        if test_host_allowed:
-            allowed_hosts.add("testserver")
-        if host not in allowed_hosts:
-            return JSONResponse({"detail": "This app only serves local hosts"}, status_code=403)
-        if request.url.path.startswith("/api/"):
-            sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
-            if sec_fetch_site and sec_fetch_site not in {"same-origin", "none"}:
-                return JSONResponse({"detail": "Cross-site requests are disabled"}, status_code=403)
-        origin = request.headers.get("origin")
-        if origin:
-            parsed = urlsplit(origin)
-            if parsed.scheme != request.url.scheme or parsed.netloc != request.headers.get("host"):
-                return JSONResponse({"detail": "Cross-origin requests are disabled"}, status_code=403)
-        elif (
-            not test_host_allowed
-            and request.method in {"POST", "PUT", "PATCH", "DELETE"}
-            and request.url.path.startswith("/api/")
-        ):
-            return JSONResponse({"detail": "Missing Origin header"}, status_code=403)
-
-        content_type = (request.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
-        if request.method in {"POST", "PUT", "PATCH"} and content_type != "multipart/form-data":
-            raw_len = request.headers.get("content-length")
-            if raw_len:
-                try:
-                    if int(raw_len) > _MAX_NON_MULTIPART_BODY:
-                        return JSONResponse({"detail": "Request body exceeds 2 MB limit"}, status_code=413)
-                except ValueError:
-                    return JSONResponse({"detail": "Invalid Content-Length header"}, status_code=400)
-            body = await request.body()
-            if len(body) > _MAX_NON_MULTIPART_BODY:
-                return JSONResponse({"detail": "Request body exceeds 2 MB limit"}, status_code=413)
-
-        response = await call_next(request)
+    def apply_security_headers(response: Response) -> Response:
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -138,6 +126,87 @@ def create_app(data_dir: Path | None = None, *, allow_test_host: bool | None = N
         response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=()"
         response.headers.setdefault("Content-Security-Policy", _APP_CSP)
         return response
+
+    @app.middleware("http")
+    async def local_only(request: Request, call_next):
+        # Loopback binding plus Host/Origin/Fetch-Metadata and local session token checks guard the API.
+        host = request.url.hostname
+        allowed_hosts = {"127.0.0.1", "localhost", "::1"}
+        if test_host_allowed:
+            allowed_hosts.add("testserver")
+        if host not in allowed_hosts:
+            return apply_security_headers(
+                JSONResponse({"detail": "This app only serves local hosts"}, status_code=403)
+            )
+        if request.url.path.startswith("/api/"):
+            sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+            if sec_fetch_site and sec_fetch_site not in {"same-origin", "none"}:
+                return apply_security_headers(
+                    JSONResponse({"detail": "Cross-site requests are disabled"}, status_code=403)
+                )
+        has_valid_header = verify_auth_token(extract_header_token(request.headers), auth_token)
+        origin = request.headers.get("origin")
+        if origin:
+            parsed = urlsplit(origin)
+            if parsed.scheme != request.url.scheme or parsed.netloc != request.headers.get("host"):
+                return apply_security_headers(
+                    JSONResponse({"detail": "Cross-origin requests are disabled"}, status_code=403)
+                )
+        elif (
+            not test_host_allowed
+            and not has_valid_header
+            and request.method in {"POST", "PUT", "PATCH", "DELETE"}
+            and request.url.path.startswith("/api/")
+        ):
+            return apply_security_headers(JSONResponse({"detail": "Missing Origin header"}, status_code=403))
+
+        if (
+            auth_required
+            and request.url.path.startswith("/api/")
+            and request.url.path not in _AUTH_EXEMPT_PATHS
+            and not has_valid_header
+        ):
+            session_id = verify_session_cookie(auth_token, request.cookies.get(SESSION_COOKIE_NAME))
+            if session_id is None:
+                return apply_security_headers(
+                    JSONResponse(
+                        {"detail": "Authentication required"},
+                        status_code=401,
+                        headers={"WWW-Authenticate": "Bearer", "Cache-Control": "no-store"},
+                    )
+                )
+            if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not verify_csrf_token(
+                auth_token, session_id, request.headers.get(CSRF_HEADER)
+            ):
+                return apply_security_headers(
+                    JSONResponse(
+                        {"detail": "Invalid or missing CSRF token"},
+                        status_code=403,
+                        headers={"Cache-Control": "no-store"},
+                    )
+                )
+
+        content_type = (request.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+        if request.method in {"POST", "PUT", "PATCH"} and content_type != "multipart/form-data":
+            raw_len = request.headers.get("content-length")
+            if raw_len:
+                try:
+                    if int(raw_len) > _MAX_NON_MULTIPART_BODY:
+                        return apply_security_headers(
+                            JSONResponse({"detail": "Request body exceeds 2 MB limit"}, status_code=413)
+                        )
+                except ValueError:
+                    return apply_security_headers(
+                        JSONResponse({"detail": "Invalid Content-Length header"}, status_code=400)
+                    )
+            body = await request.body()
+            if len(body) > _MAX_NON_MULTIPART_BODY:
+                return apply_security_headers(
+                    JSONResponse({"detail": "Request body exceeds 2 MB limit"}, status_code=413)
+                )
+
+        response = await call_next(request)
+        return apply_security_headers(response)
 
     def require(db, table, entity):
         table_name = validated_table(table)
@@ -238,6 +307,36 @@ def create_app(data_dir: Path | None = None, *, allow_test_host: bool | None = N
             index_document(db, doc_id)
             return document_json(db, require(db, "documents", doc_id))
 
+    @app.get("/api/auth/status")
+    def auth_status(request: Request):
+        has_valid_header = verify_auth_token(extract_header_token(request.headers), auth_token)
+        authenticated = (
+            (not auth_required)
+            or has_valid_header
+            or (verify_session_cookie(auth_token, request.cookies.get(SESSION_COOKIE_NAME)) is not None)
+        )
+        return JSONResponse(
+            {"auth_required": auth_required, "authenticated": authenticated},
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.post("/api/auth/session")
+    def create_session(body: SessionLoginRequest):
+        if not verify_auth_token(body.token.strip(), auth_token):
+            raise HTTPException(401, "Invalid session token")
+        session_value, csrf_value = issue_session_cookies(auth_token)
+        response = JSONResponse({"authenticated": True}, headers={"Cache-Control": "no-store"})
+        response.set_cookie(SESSION_COOKIE_NAME, session_value, httponly=True, samesite="strict", path="/")
+        response.set_cookie(CSRF_COOKIE_NAME, csrf_value, httponly=False, samesite="strict", path="/")
+        return response
+
+    @app.post("/api/auth/logout")
+    def clear_session():
+        response = JSONResponse({"authenticated": False}, headers={"Cache-Control": "no-store"})
+        response.delete_cookie(SESSION_COOKIE_NAME, path="/", samesite="strict")
+        response.delete_cookie(CSRF_COOKIE_NAME, path="/", samesite="strict")
+        return response
+
     @app.get("/api/health")
     def health():
         return {
@@ -247,6 +346,8 @@ def create_app(data_dir: Path | None = None, *, allow_test_host: bool | None = N
             "application": "axiom",
             "pid": os.getpid(),
             "data_dir": str(store.root),
+            "auth_required": auth_required,
+            "model_key_source": model_api_key_source(),
             "model_configured": bool(os.getenv("AXIOM_MODEL_BASE_URL") and os.getenv("AXIOM_MODEL")),
             "model": os.getenv("AXIOM_MODEL", ""),
             "endpoint": public_endpoint(),

@@ -6642,3 +6642,73 @@ h1 {
     bottom: 78px;
   }
 }
+
+.auth-gate {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--paper, #f7f8f5);
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 420px;
+  background: #ffffff;
+  border: 1px solid var(--border, #e5e9e2);
+  border-radius: 12px;
+  padding: 28px;
+  box-shadow: var(--shadow, 0 3px 12px #233b2e07);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.auth-card h1 {
+  margin: 0;
+  font-size: 1.35rem;
+}
+
+.auth-muted {
+  margin: 0;
+  color: var(--muted, #6b766e);
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+
+.auth-label {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.auth-input {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border, #d8ded5);
+  border-radius: 8px;
+  font-size: 0.95rem;
+}
+
+.auth-error {
+  margin: 0;
+  color: #b42318;
+  font-size: 0.88rem;
+}
+
+.auth-submit {
+  width: 100%;
+  justify-content: center;
+  padding: 10px 14px;
+}
+
+.auth-hint {
+  margin: 4px 0 0;
+  font-size: 0.82rem;
+  color: var(--muted, #6b766e);
+  line-height: 1.45;
+}
+
+.auth-hint code {
+  word-break: break-all;
+}

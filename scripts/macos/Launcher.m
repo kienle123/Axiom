@@ -25,7 +25,7 @@
         }
         NSTask *task = [[NSTask alloc] init];
         task.executableURL = [NSURL fileURLWithPath:control];
-        task.arguments = @[@"start"];
+        task.arguments = @[@"start", @"--with-auth"];
         NSPipe *pipe = [NSPipe pipe];
         task.standardOutput = pipe;
         task.standardError = pipe;
@@ -39,10 +39,11 @@
         [task waitUntilExit];
         id decoded = task.terminationStatus == 0 ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
         NSDictionary *status = [decoded isKindOfClass:[NSDictionary class]] ? decoded : nil;
-        NSURL *url = [status[@"url"] isKindOfClass:[NSString class]] ? [NSURL URLWithString:status[@"url"]] : nil;
+        NSString *rawUrl = [status[@"launch_url"] isKindOfClass:[NSString class]] ? status[@"launch_url"] : status[@"url"];
+        NSURL *url = [rawUrl isKindOfClass:[NSString class]] ? [NSURL URLWithString:rawUrl] : nil;
         BOOL valid = [status[@"healthy"] boolValue] && [url.scheme isEqualToString:@"http"]
             && [url.host isEqualToString:@"127.0.0.1"] && url.port.integerValue > 0
-            && url.port.integerValue <= 65535 && !url.user && !url.password;
+            && url.port.integerValue <= 65535 && !url.user && !url.password && !url.query;
         if (!valid) {
             NSString *detail = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @"No status response was returned.";
             NSString *message = [NSString stringWithFormat:@"Check the service logs with:\n\n\"%@\" logs\n\n%@", control, detail];

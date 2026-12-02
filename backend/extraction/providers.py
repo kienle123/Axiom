@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from ..core.config import get_config as get_core_config
 from ..core.models import ExtractedEdge, ExtractedNode, Extraction
 from ..core.parsing import normalize
+from ..core.secrets import resolve_model_api_key
 
 _CORE_CFG = get_core_config()
 _LLM_CFG = _CORE_CFG.llm
@@ -124,7 +125,7 @@ class CompatibleProvider:
         self.paper_kind = paper_kind
         self.base = os.getenv("AXIOM_MODEL_BASE_URL", "").rstrip("/")
         self.model = os.getenv("AXIOM_MODEL", "")
-        self.key = os.getenv("AXIOM_MODEL_API_KEY", "")
+        self.key = resolve_model_api_key()
         self.last_raw = None
         if not self.base or not self.model:
             raise ValueError("Set AXIOM_MODEL_BASE_URL and AXIOM_MODEL before using model extraction")

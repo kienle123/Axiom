@@ -1,7 +1,10 @@
 """Foreground entry point for both manual runs and launchd. No shell or Codex dependency."""
 
 import argparse
+import copy
+import logging
 import os
+import re
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -34,11 +37,30 @@ def workspace_lock(root: Path):
             fcntl.flock(handle, fcntl.LOCK_UN)
 
 
+class RedactQueryStringFilter(logging.Filter):
+    """Strip query parameters from Uvicorn access logs so search queries stay private."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if (
+            isinstance(record.args, tuple)
+            and len(record.args) >= 3
+            and isinstance(record.args[2], str)
+            and "?" in record.args[2]
+        ):
+            args = list(record.args)
+            args[2] = args[2].split("?", 1)[0] + "?<redacted>"
+            record.args = tuple(args)
+        elif not record.args and isinstance(record.msg, str) and "?" in record.msg:
+            record.msg = re.sub(r'(\s/\S*?)\?[^\s"]+', r"\1?<redacted>", record.msg)
+        return True
+
+
 def log_configuration(directory: Path):
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     return {
         "version": 1,
         "disable_existing_loggers": False,
+        "filters": {"redact_query": {"()": "backend.run.RedactQueryStringFilter"}},
         "formatters": {"plain": {"format": "%(asctime)s %(levelname)s %(name)s: %(message)s"}},
         "handlers": {
             "application": {
@@ -52,6 +74,7 @@ def log_configuration(directory: Path):
             "access": {
                 "class": "logging.handlers.RotatingFileHandler",
                 "formatter": "plain",
+                "filters": ["redact_query"],
                 "filename": str(directory / "access.log"),
                 "maxBytes": 5 * 1024 * 1024,
                 "backupCount": 3,
@@ -62,9 +85,25 @@ def log_configuration(directory: Path):
         "loggers": {
             "uvicorn": {"handlers": ["application"], "level": "INFO", "propagate": False},
             "uvicorn.error": {"level": "INFO"},
-            "uvicorn.access": {"handlers": ["access"], "level": "INFO", "propagate": False},
+            "uvicorn.access": {
+                "handlers": ["access"],
+                "filters": ["redact_query"],
+                "level": "INFO",
+                "propagate": False,
+            },
         },
     }
+
+
+def console_log_configuration() -> dict:
+    """Copy Uvicorn's default log configuration with query-string redaction applied."""
+    config = copy.deepcopy(uvicorn.config.LOGGING_CONFIG)
+    filters = config.setdefault("filters", {})
+    filters["redact_query"] = {"()": "backend.run.RedactQueryStringFilter"}
+    access_logger = config.get("loggers", {}).get("uvicorn.access")
+    if isinstance(access_logger, dict):
+        access_logger.setdefault("filters", []).append("redact_query")
+    return config
 
 
 def main(argv=None):
@@ -111,14 +150,14 @@ def main(argv=None):
                     f"Recorded {recovered} interrupted extraction run(s); no requests were retried.",
                     flush=True,
                 )
-            config = log_configuration(args.log_dir) if args.log_dir else None
+            config = log_configuration(args.log_dir) if args.log_dir else console_log_configuration()
             # The lock remains held until Uvicorn has shut down fully.
             uvicorn.run(
                 "backend.main:create_app",
                 factory=True,
                 host="127.0.0.1",
                 port=port,
-                log_config=config or uvicorn.config.LOGGING_CONFIG,
+                log_config=config,
             )
     except RuntimeError as exc:
         parser.exit(1, f"Axiom could not start: {exc}\n")

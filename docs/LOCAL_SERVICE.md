@@ -61,6 +61,11 @@ Installation preserves a previous Axiom launcher and refuses to replace an unrel
 ```sh
 AXIOM_CTL="$HOME/Library/Application Support/Axiom/axiomctl"
 "$AXIOM_CTL" status
+"$AXIOM_CTL" token
+"$AXIOM_CTL" rotate-token
+"$AXIOM_CTL" set-api-key
+"$AXIOM_CTL" migrate-api-key
+"$AXIOM_CTL" clear-api-key
 "$AXIOM_CTL" restart
 "$AXIOM_CTL" logs
 "$AXIOM_CTL" logs --follow
@@ -69,9 +74,12 @@ AXIOM_CTL="$HOME/Library/Application Support/Axiom/axiomctl"
 ```
 
 - `status` reports installation/loading/health, process ID, URL, data/config/log locations and record counts. It does not print credentials or rehash the whole PDF archive.
+- `token` prints the workspace session token used by `Axiom.app` and browser unlock prompts (`~/.auth_token` in the data directory).
+- `rotate-token` generates a fresh session token and restarts a loaded service to invalidate older browser sessions.
+- `set-api-key`, `migrate-api-key`, and `clear-api-key` store, move, or remove `AXIOM_MODEL_API_KEY` inside the macOS login Keychain (and strip plaintext copies from `config/.env`).
 - `restart` sends SIGTERM so Uvicorn can finish in-flight requests; launchd brings the service back. The command waits for a healthy new process ID.
 - `stop` stops the service and disables automatic login startup until `start` enables it again.
-- `start` enables login startup and starts an unloaded agent.
+- `start` enables login startup and starts an unloaded agent. (`Axiom.app` launches `start --with-auth` so your browser opens with a one-time `#axiom_token=...` fragment.)
 - `uninstall` stops/disables the service and removes its LaunchAgent. **It retains research data, model configuration, installed releases and logs.** It is not a data deletion command.
 
 You can also manage the installed service from the checkout using `.venv/bin/python scripts/macos/service.py <command>`. Use the installer from the updated checkout to deploy code changes; restarting alone does not copy new source code into the installed release.
@@ -79,7 +87,7 @@ You can also manage the installed service from the checkout using `.venv/bin/pyt
 ## Logs and diagnostics
 
 - `application.log`: startup/shutdown and application/Uvicorn errors, rotates at 5 MiB with five backups.
-- `access.log`: HTTP requests, rotates at 5 MiB with three backups.
+- `access.log`: HTTP requests with query-string values redacted (`?<redacted>`), rotates at 5 MiB with three backups.
 - `launchd.stdout.log` / `launchd.stderr.log`: early bootstrap output/errors; these diagnostic files do not have automatic rotation in this milestone.
 
 If the page cannot connect, run `axiomctl status`, then inspect `axiomctl logs`. An agent can be loaded but unhealthy—for example, if its interpreter is missing or another process occupies its port. `status` distinguishes loading from a successful health response from the expected Axiom data directory.

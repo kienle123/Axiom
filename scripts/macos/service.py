@@ -3,6 +3,7 @@
 
 import argparse
 import contextlib
+import getpass
 import hashlib
 import json
 import os
@@ -22,10 +23,17 @@ from pathlib import Path
 
 SOURCE_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(SOURCE_ROOT))
-from dotenv import dotenv_values, set_key
+from dotenv import dotenv_values, set_key, unset_key
 
+from backend.core.auth import (
+    AUTH_HEADER,
+    load_or_create_auth_token,
+    read_auth_token,
+    rotate_auth_token,
+)
 from backend.core.config import get_config as get_core_config
 from backend.core.locations import SERVICE_LABEL
+from backend.core.secrets import KEYCHAIN_ACCOUNT, delete_keychain_secret, set_keychain_secret
 from backend.core.store import uid
 from backend.run import workspace_lock
 from backend.workspace.migration import (
@@ -188,11 +196,13 @@ def is_loaded(locations):
     return execute(["/bin/launchctl", "print", locations.target], check=False).returncode == 0
 
 
-def health(port):
+def health(port, *, token: str | None = None):
     try:
         # Do not route localhost health requests through an HTTP proxy.
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        with opener.open(f"http://127.0.0.1:{port}/api/health", timeout=2) as response:
+        headers = {AUTH_HEADER: token} if token else {}
+        request = urllib.request.Request(f"http://127.0.0.1:{port}/api/health", headers=headers)
+        with opener.open(request, timeout=2) as response:
             return json.load(response)
     except (OSError, ValueError, urllib.error.URLError):
         return None
@@ -200,8 +210,9 @@ def health(port):
 
 def wait_healthy(locations, port, *, previous_pid=None, seconds=35):
     deadline = time.monotonic() + seconds
+    token = read_auth_token(locations.data)
     while time.monotonic() < deadline:
-        status = health(port)
+        status = health(port, token=token)
         if (
             status
             and status.get("application") == "axiom"
@@ -269,7 +280,7 @@ def stop_legacy(source: Path, port: int, allow_takeover: bool):
         raise RuntimeError(
             "The listener is not a verified Axiom process from this checkout. It was not stopped."
         )
-    status = health(port)
+    status = health(port, token=read_auth_token(source_workspace(source)))
     if not status or status.get("status") != "ok" or "schema_version" not in status:
         raise RuntimeError(
             "The existing listener did not identify as a healthy Axiom server; it was not stopped"
@@ -554,10 +565,51 @@ def install(source: Path, locations: Locations, *, port=DEFAULT_PORT, explicit_d
         )
 
 
+def _strip_env_api_key(config_path: Path) -> bool:
+    """Remove plaintext AXIOM_MODEL_API_KEY from an .env file while preserving 0o600 permissions."""
+    if not config_path.is_file() or KEYCHAIN_ACCOUNT not in dotenv_values(config_path):
+        return False
+    unset_key(str(config_path), KEYCHAIN_ACCOUNT)
+    config_path.chmod(0o600)
+    return True
+
+
+def store_api_key(locations: Locations, value: str) -> dict:
+    """Store AXIOM_MODEL_API_KEY in macOS Keychain and strip any plaintext .env copy."""
+    set_keychain_secret(value.strip(), KEYCHAIN_ACCOUNT)
+    return {"stored": "keychain", "env_cleaned": _strip_env_api_key(locations.config)}
+
+
+def migrate_api_key(locations: Locations, *, source: Path | None = None) -> dict:
+    """Move AXIOM_MODEL_API_KEY from installed/source .env into macOS Keychain."""
+    candidates = [locations.config]
+    if source is not None:
+        candidates.append(source / ".env")
+    value = ""
+    for candidate in candidates:
+        if candidate.is_file():
+            found = (dotenv_values(candidate).get(KEYCHAIN_ACCOUNT) or "").strip()
+            if found:
+                value = found
+                break
+    if not value:
+        raise RuntimeError("No AXIOM_MODEL_API_KEY found in configuration .env files")
+    set_keychain_secret(value, KEYCHAIN_ACCOUNT)
+    env_cleaned = _strip_env_api_key(locations.config)
+    return {"migrated": True, "stored": "keychain", "env_cleaned": env_cleaned}
+
+
+def clear_api_key(locations: Locations) -> dict:
+    """Delete AXIOM_MODEL_API_KEY from macOS Keychain and configuration .env."""
+    keychain_removed = delete_keychain_secret(KEYCHAIN_ACCOUNT)
+    env_cleaned = _strip_env_api_key(locations.config)
+    return {"keychain_removed": keychain_removed, "env_cleaned": env_cleaned}
+
+
 def service_status(locations):
     saved = metadata(locations)
     port = saved.get("port", DEFAULT_PORT)
-    status = health(port)
+    status = health(port, token=read_auth_token(locations.data))
     loaded = is_loaded(locations)
     healthy = bool(
         loaded
@@ -585,12 +637,28 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "command",
-        choices=["plan", "install", "status", "start", "stop", "restart", "logs", "prune", "uninstall"],
+        choices=[
+            "plan",
+            "install",
+            "status",
+            "start",
+            "stop",
+            "restart",
+            "logs",
+            "prune",
+            "uninstall",
+            "token",
+            "rotate-token",
+            "set-api-key",
+            "migrate-api-key",
+            "clear-api-key",
+        ],
     )
     parser.add_argument("--source", type=Path, default=SOURCE_ROOT)
     parser.add_argument("--source-data", type=Path)
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--takeover-existing", action="store_true")
+    parser.add_argument("--with-auth", action="store_true")
     parser.add_argument("--write-plist", type=Path)
     parser.add_argument("--follow", action="store_true")
     parser.add_argument("--keep-releases", type=int, default=KEEP_RELEASES)
@@ -640,7 +708,8 @@ def main(argv=None):
             if not locations.agent.is_file():
                 raise RuntimeError("Install the service first")
             saved = metadata(locations)
-            previous = health(saved.get("port", DEFAULT_PORT))
+            port = saved.get("port", DEFAULT_PORT)
+            previous = health(port, token=read_auth_token(locations.data))
             if args.command == "restart" and is_loaded(locations):
                 # SIGTERM permits in-flight requests and SQLite transactions to finish.
                 execute(["/bin/launchctl", "kill", "SIGTERM", locations.target])
@@ -650,10 +719,38 @@ def main(argv=None):
                     execute(["/bin/launchctl", "bootstrap", locations.domain, str(locations.agent)])
             wait_healthy(
                 locations,
-                saved.get("port", DEFAULT_PORT),
+                port,
                 previous_pid=previous.get("pid") if args.command == "restart" and previous else None,
             )
-            print(json.dumps(service_status(locations), indent=2))
+            payload = service_status(locations)
+            if args.command == "start" and args.with_auth:
+                auth_token = load_or_create_auth_token(locations.data)
+                payload["launch_url"] = f"http://127.0.0.1:{port}/#axiom_token={auth_token}"
+            print(json.dumps(payload, indent=2))
+        elif args.command == "token":
+            print(load_or_create_auth_token(locations.data))
+        elif args.command == "rotate-token":
+            rotate_auth_token(locations.data)
+            restarted = False
+            if is_loaded(locations) and locations.agent.is_file():
+                saved = metadata(locations)
+                port = saved.get("port", DEFAULT_PORT)
+                previous = health(port, token=read_auth_token(locations.data))
+                execute(["/bin/launchctl", "kill", "SIGTERM", locations.target])
+                wait_healthy(locations, port, previous_pid=previous.get("pid") if previous else None)
+                restarted = True
+            print(json.dumps({"rotated": True, "restarted": restarted}, indent=2))
+        elif args.command == "set-api-key":
+            raw_key = (
+                sys.stdin.read().strip()
+                if not sys.stdin.isatty()
+                else getpass.getpass("Enter AXIOM_MODEL_API_KEY: ").strip()
+            )
+            print(json.dumps(store_api_key(locations, raw_key), indent=2))
+        elif args.command == "migrate-api-key":
+            print(json.dumps(migrate_api_key(locations, source=args.source.resolve()), indent=2))
+        elif args.command == "clear-api-key":
+            print(json.dumps(clear_api_key(locations), indent=2))
         elif args.command in {"stop", "uninstall"}:
             execute(["/bin/launchctl", "disable", locations.target])
             if is_loaded(locations):

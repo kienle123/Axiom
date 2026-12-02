@@ -23,6 +23,7 @@ import pymupdf
 import uvicorn
 from fastapi.testclient import TestClient
 
+from backend.core.auth import AUTH_HEADER, read_auth_token
 from backend.core.locations import application_support
 from backend.core.models import Extraction
 from backend.core.store import DATABASE_VERSION
@@ -309,9 +310,12 @@ def _verify_install(args: argparse.Namespace) -> None:
                     f"Release frontend asset mismatch: {rel}"
                 )
 
+    verify_headers = {"Origin": args.url}
+    if token := read_auth_token(root):
+        verify_headers[AUTH_HEADER] = token
     with httpx.Client(
         base_url=args.url,
-        headers={"Origin": args.url},
+        headers=verify_headers,
         trust_env=False,
         timeout=60,
     ) as client:
@@ -397,9 +401,12 @@ def _audit_extractions(args: argparse.Namespace) -> None:
     port = args.port or state.get("port", 8001)
     report = []
     base_url = f"http://127.0.0.1:{port}"
+    audit_headers = {"Origin": base_url}
+    if "workspace" in state and (token := read_auth_token(Path(state["workspace"]))):
+        audit_headers[AUTH_HEADER] = token
     with httpx.Client(
         base_url=base_url,
-        headers={"Origin": base_url},
+        headers=audit_headers,
         trust_env=False,
         timeout=180,
     ) as client:
