@@ -45,14 +45,16 @@ def test_no_hensen_overfitting_literals_in_core_rules():
         "fair-sampling",
         "complete analysis",
     ]
-    for rel in (
-        "backend/extraction/experimental.py",
-        "backend/extraction/local_nlp.py",
-        "backend/extraction/config.toml",
-    ):
-        src = Path(rel).read_text(encoding="utf-8").lower()
+    paths = [
+        *sorted(Path("backend/extraction/experimental").glob("*.py")),
+        Path("backend/extraction/local_nlp.py"),
+        Path("backend/extraction/config.toml"),
+    ]
+    assert paths and len(paths) >= 3
+    for path in paths:
+        src = path.read_text(encoding="utf-8").lower()
         for literal in banned:
-            assert literal not in src, f"Found paper-specific literal {literal!r} in {rel}"
+            assert literal not in src, f"Found paper-specific literal {literal!r} in {path}"
 
 
 def test_ligature_folding_preserves_exact_original_offsets():
