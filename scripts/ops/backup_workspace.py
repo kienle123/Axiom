@@ -5,6 +5,7 @@ copy; see docs/BACKUPS.md. Source code is not needed to inspect a ZIP manually.
 """
 
 import argparse
+import getpass
 import hashlib
 import json
 import sqlite3
@@ -15,11 +16,12 @@ from pathlib import Path, PurePosixPath
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import zipfile
 
+from backend.workspace.backup_crypto import decrypt_file, is_encrypted_backup, resolve_backup_key
 from backend.workspace.backups import FORMAT, check_source_pointers, verify_archive
 from backend.workspace.migration import inspect_workspace, readonly_database
 
 
-def extract_verified(archive, target):
+def _extract_zip_verified(archive: Path, target: Path):
     if target.exists():
         raise ValueError("Choose a new destination folder; existing folders are never overwritten.")
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -66,6 +68,36 @@ def extract_verified(archive, target):
     return manifest
 
 
+def extract_verified(archive, target, *, key: str | None = None, root: Path | None = None):
+    """Decrypt (if needed), verify, and extract a backup archive into a new directory."""
+    archive_path = Path(archive)
+    if not is_encrypted_backup(archive_path):
+        return _extract_zip_verified(archive_path, target)
+    if target.exists():
+        raise ValueError("Choose a new destination folder; existing folders are never overwritten.")
+    resolved_key, _ = (
+        (key.strip(), "passphrase") if key is not None else resolve_backup_key(root, create=False)
+    )
+    with tempfile.TemporaryDirectory(prefix=".axiom-restore-dec-") as temporary:
+        decrypted = Path(temporary) / "decrypted.zip"
+        decrypt_file(archive_path, decrypted, resolved_key)
+        return _extract_zip_verified(decrypted, target)
+
+
+def _resolve_cli_key(archive: Path, key_file: Path | None, data_dir: Path | None) -> str | None:
+    if key_file is not None:
+        return key_file.read_text(encoding="utf-8").strip()
+    if not is_encrypted_backup(archive):
+        return None
+    try:
+        resolved, _ = resolve_backup_key(data_dir, create=False)
+        return resolved
+    except ValueError:
+        if sys.stdin.isatty():
+            return getpass.getpass("Enter Axiom backup passphrase: ").strip()
+        raise
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
@@ -74,12 +106,15 @@ def main():
         type=Path,
         help="Verify and extract to a NEW folder; never overwrites an existing workspace.",
     )
+    parser.add_argument("--data-dir", type=Path, help="Workspace data directory for locating .backup_key")
+    parser.add_argument("--key-file", type=Path, help="File containing the backup passphrase or key")
     args = parser.parse_args()
     try:
+        key = _resolve_cli_key(args.archive, args.key_file, args.data_dir)
         manifest = (
-            extract_verified(args.archive, args.extract_to)
+            extract_verified(args.archive, args.extract_to, key=key, root=args.data_dir)
             if args.extract_to
-            else verify_archive(args.archive)
+            else verify_archive(args.archive, key=key, root=args.data_dir)
         )
     except (ValueError, OSError, KeyError, RuntimeError, sqlite3.Error, zipfile.BadZipFile) as exc:
         parser.exit(1, f"Verification failed: {exc}\n")
@@ -87,6 +122,7 @@ def main():
         json.dumps(
             {
                 "verified": True,
+                "encrypted": is_encrypted_backup(args.archive),
                 "created_at": manifest["created_at"],
                 "counts": manifest["counts"],
                 "extracted_to": str(args.extract_to) if args.extract_to else None,

@@ -5,6 +5,7 @@ from pathlib import Path
 from dotenv import dotenv_values, unset_key
 
 from backend.core.secrets import KEYCHAIN_ACCOUNT, delete_keychain_secret, set_keychain_secret
+from backend.workspace.backup_crypto import BACKUP_KEY_ACCOUNT, MIN_PASSPHRASE_LENGTH
 
 from .releases import Locations
 
@@ -82,3 +83,12 @@ def clear_api_key(locations: Locations) -> dict:
     keychain_removed = delete_keychain_secret(KEYCHAIN_ACCOUNT)
     env_cleaned = strip_env_api_key(locations.config)
     return {"keychain_removed": keychain_removed, "env_cleaned": env_cleaned}
+
+
+def store_backup_key(value: str) -> dict:
+    """Store AXIOM_BACKUP_KEY in macOS Keychain after enforcing minimum passphrase length."""
+    cleaned = value.strip()
+    if len(cleaned) < MIN_PASSPHRASE_LENGTH:
+        raise ValueError(f"Backup key must be at least {MIN_PASSPHRASE_LENGTH} characters")
+    set_keychain_secret(cleaned, BACKUP_KEY_ACCOUNT)
+    return {"stored": "keychain", "account": BACKUP_KEY_ACCOUNT}

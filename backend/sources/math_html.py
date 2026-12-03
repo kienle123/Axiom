@@ -10,11 +10,11 @@ import unicodedata
 from pathlib import Path
 
 import httpx
-import pymupdf
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..core.models import Extraction
+from ..core.pdf_worker import run_detect_arxiv_id
 from ..core.store import dump, revision
 from .math_parser import LABEL, VERSION, parse_source
 
@@ -23,10 +23,7 @@ MAX_BYTES = 8 * 1024 * 1024
 
 
 def detect_id(path):
-    with pymupdf.open(path) as pdf:
-        text = " ".join(pdf[i].get_text() for i in range(min(2, len(pdf))))
-    ids = set(ARXIV.findall(text))
-    return next(iter(ids)) if len(ids) == 1 else None
+    return run_detect_arxiv_id(Path(path))
 
 
 def source_dir(store, document_id):

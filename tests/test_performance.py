@@ -198,32 +198,34 @@ def test_page_image_sets_immutable_etag_and_uses_lru_cache(tmp_path, monkeypatch
         },
     ).json()
 
-    open_calls = 0
-    real_open = pymupdf.open
+    from backend.api import documents as api_documents
 
-    def tracked_open(*args, **kwargs):
-        nonlocal open_calls
-        open_calls += 1
-        return real_open(*args, **kwargs)
+    render_calls = 0
+    real_render = api_documents.run_render_page
 
-    monkeypatch.setattr(pymupdf, "open", tracked_open)
+    def tracked_render(*args, **kwargs):
+        nonlocal render_calls
+        render_calls += 1
+        return real_render(*args, **kwargs)
+
+    monkeypatch.setattr(api_documents, "run_render_page", tracked_render)
 
     first = client.get(f"/api/documents/{doc['id']}/pages/1/image")
     assert first.status_code == 200
     assert first.headers["cache-control"] == "private, max-age=31536000, immutable"
     etag = first.headers["etag"]
     assert doc["sha256"] in etag
-    assert open_calls == 1
+    assert render_calls == 1
 
     # Conditional request returns 304 without rendering.
     not_modified = client.get(f"/api/documents/{doc['id']}/pages/1/image", headers={"If-None-Match": etag})
     assert not_modified.status_code == 304
     assert not_modified.content == b""
-    assert open_calls == 1
+    assert render_calls == 1
 
-    # Unconditional repeat hits in-process LRU cache without reopening PDF.
+    # Unconditional repeat hits in-process LRU cache without rendering in a worker again.
     second = client.get(f"/api/documents/{doc['id']}/pages/1/image")
     assert second.status_code == 200
     assert second.content == first.content
     assert second.headers["etag"] == etag
-    assert open_calls == 1
+    assert render_calls == 1

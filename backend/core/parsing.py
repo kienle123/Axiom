@@ -3,8 +3,7 @@
 import hashlib
 import re
 
-import pymupdf
-
+from .pdf_worker import run_parse_pdf
 from .store import uid
 
 PARSER_VERSION = "pymupdf-layout-v2"
@@ -99,6 +98,15 @@ def _order_page_blocks(blocks: list[tuple], page_width: float) -> list[tuple]:
 
 
 def parse_pdf(content: bytes, filename: str):
+    """Validate header and extract PDF text passages inside an isolated worker subprocess."""
+    if not content.startswith(b"%PDF-"):
+        raise ValueError("This file is not a PDF")
+    return run_parse_pdf(content, filename)
+
+
+def _parse_pdf_in_process(content: bytes, filename: str):
+    import pymupdf
+
     if not content.startswith(b"%PDF-"):
         raise ValueError("This file is not a PDF")
     try:

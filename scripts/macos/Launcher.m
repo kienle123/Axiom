@@ -1,4 +1,7 @@
 #import <AppKit/AppKit.h>
+#import <errno.h>
+#import <sys/stat.h>
+#import <unistd.h>
 
 @interface AxiomLauncher : NSObject <NSApplicationDelegate>
 @end
@@ -17,9 +20,31 @@
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSString *control = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/Axiom/axiomctl"];
-        if (![[NSFileManager defaultManager] isExecutableFileAtPath:control]) {
+        NSString *parentDir = [control stringByDeletingLastPathComponent];
+        struct stat ctlStat;
+        if (lstat(control.fileSystemRepresentation, &ctlStat) != 0) {
+            NSString *message = errno == ENOENT
+                ? @"The Axiom background service is not installed. Install it from the Axiom project, then open this application again."
+                : @"The Axiom service controller could not be verified.";
+            dispatch_async(dispatch_get_main_queue(), ^{ [self showError:message]; });
+            return;
+        }
+        struct stat dirStat;
+        if (lstat(parentDir.fileSystemRepresentation, &dirStat) != 0
+            || !S_ISDIR(dirStat.st_mode)
+            || dirStat.st_uid != getuid()
+            || (dirStat.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
             dispatch_async(dispatch_get_main_queue(), ^{
-                [self showError:@"The Axiom background service is not installed. Install it from the Axiom project, then open this application again."];
+                [self showError:@"The Axiom service directory failed ownership or permission checks."];
+            });
+            return;
+        }
+        if (!S_ISREG(ctlStat.st_mode)
+            || ctlStat.st_uid != getuid()
+            || (ctlStat.st_mode & S_IXUSR) == 0
+            || (ctlStat.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self showError:@"The Axiom service controller failed security validation."];
             });
             return;
         }

@@ -9,7 +9,7 @@ Axiom can save full research snapshots to **Google Drive for desktop** on macOS.
 3. Choose the Google Drive account and select **Back up now**.
 4. Wait for **Backup saved and verified**, then check Drive for desktop to confirm cloud upload has completed.
 
-Completed archives are named `axiom-<UTC timestamp>-<unique ID>.zip` in **My Drive → Axiom Backups**. Axiom verifies the local archive; it cannot confirm server upload, remaining Google storage quota or access from another computer. If Drive is offline or paused, the local archive may still be waiting to upload. Axiom never moves the active database into a synced folder.
+Completed archives are named `axiom-<UTC timestamp>-<unique ID>.zip.enc` in **My Drive → Axiom Backups**. Archives are encrypted client-side by Axiom (`AXENC1`: AES-256-CBC + HMAC-SHA256 with PBKDF2-SHA256 key derivation) before being written to Google Drive's sync folder. Axiom verifies the local archive; it cannot confirm server upload, remaining Google storage quota or access from another computer. If Drive is offline or paused, the local archive may still be waiting to upload. Axiom never moves the active database into a synced folder.
 
 Backups are manual. Each is a complete snapshot, with a separate copy of every paper. Previous archives are kept; there is no automatic retention, deletion or scheduling. Allow temporary local disk space for the staged library and ZIP as well as the destination copy. This is backup and recovery, not synchronization or collaborative editing.
 
@@ -24,19 +24,22 @@ SQLite's online backup API captures committed data, including WAL contents, whil
 
 The snapshot is converted into a standalone database and checked for integrity, foreign keys and every referenced PDF checksum. Source-math files are checked before/after copying; a changing source import aborts the attempt rather than publishing an inconsistent archive. The ZIP is checksum-verified locally, copied to a unique temporary destination, verified again and renamed to its final name. A failed copy does not replace earlier archives. Do not use a `.partial` file as a backup.
 
-Credentials and `.env` files, application/runtime files, logs, analysis caches and older internal database backups are excluded. Backups contain the actual PDFs and research text and follow the destination folder's Drive permissions. ZIP files are not password-encrypted by Axiom. Keep a separate local backup too if your research needs protection from Google account loss or Drive deletion.
+Credentials and `.env` files, application/runtime files, logs, analysis caches and older internal database backups are excluded. Backups are encrypted client-side before touching `CloudStorage`: either with an explicit one-off passphrase entered in the UI (at least 12 characters), `AXIOM_BACKUP_KEY` in the environment, macOS Keychain (`axiomctl set-backup-key`), or an auto-generated workspace key (`axiomctl backup-key`). Record or export your recovery key separately if restoring onto a new Mac.
 
 ## Verify or restore
 
-Download the completed ZIP from Drive and make it available locally. From an Axiom checkout with Python dependencies installed:
+Download the completed `.zip.enc` archive (or a legacy `.zip` archive) from Drive and make it available locally. From an Axiom checkout with Python dependencies installed:
 
 ```sh
-.venv/bin/python scripts/ops/backup_workspace.py /absolute/path/to/axiom-backup.zip
+.venv/bin/python scripts/ops/backup_workspace.py /absolute/path/to/axiom-backup.zip.enc \
+  --key-file /absolute/path/to/backup-key.txt
 
 # Verify and extract into a NEW directory; existing directories are refused.
-.venv/bin/python scripts/ops/backup_workspace.py /absolute/path/to/axiom-backup.zip \
+.venv/bin/python scripts/ops/backup_workspace.py /absolute/path/to/axiom-backup.zip.enc \
   --extract-to /absolute/path/to/restored-axiom-data
 ```
+
+When `--key-file` is omitted, the restore CLI checks `AXIOM_BACKUP_KEY`, macOS Keychain, optional `--data-dir` `.backup_key`, or prompts interactively for your passphrase.
 
 Extraction checks file hashes, database integrity, foreign keys, table counts, PDFs and source pointers before publishing the new directory. The tool never replaces the working library. A checksum detects accidental damage; it does not establish that an archive came from a trusted source.
 

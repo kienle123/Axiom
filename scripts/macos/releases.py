@@ -191,6 +191,8 @@ def prepare_release(source: Path, release: Path):
             "install",
             "--disable-pip-version-check",
             "--no-cache-dir",
+            "--no-deps",
+            "--require-hashes",
             "-r",
             release / "requirements.lock",
         ]

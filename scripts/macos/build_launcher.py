@@ -91,7 +91,7 @@ def build_payload(output: Path):
         "NSHumanReadableCopyright": "Axiom local research workspace",
     }
     info_file.write_bytes(plistlib.dumps(info))
-    run(["/usr/bin/codesign", "--force", "--deep", "--sign", "-", output])
+    run(["/usr/bin/codesign", "--force", "--deep", "--options", "runtime", "--sign", "-", output])
     run(["/usr/bin/codesign", "--verify", "--deep", "--strict", output])
     return output
 

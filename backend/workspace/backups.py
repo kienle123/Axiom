@@ -22,6 +22,14 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..core.store import now
+from .backup_crypto import (
+    ENCRYPTION_LABEL,
+    backup_key_source,
+    decrypt_file,
+    encrypt_file,
+    is_encrypted_backup,
+    resolve_backup_key,
+)
 from .migration import backup_database, file_hash, inspect_workspace, readonly_database
 
 FORMAT = "axiom-workspace-backup"
@@ -102,7 +110,7 @@ def check_source_pointers(root, documents):
             raise ValueError("Source mathematics belongs to a different PDF.")
 
 
-def verify_archive(path):
+def _verify_zip_archive(path: Path):
     """Stream checksums without extracting potentially unsafe archive paths."""
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
@@ -131,6 +139,20 @@ def verify_archive(path):
             if size != expected["bytes"] or digest.hexdigest() != expected["sha256"]:
                 raise ValueError(f"Backup checksum failed: {name}")
     return manifest
+
+
+def verify_archive(path, *, key: str | None = None, root: Path | None = None):
+    """Verify either a plaintext backup ZIP or an encrypted Axiom backup archive."""
+    archive_path = Path(path)
+    if not is_encrypted_backup(archive_path):
+        return _verify_zip_archive(archive_path)
+    resolved_key, _ = (
+        (key.strip(), "passphrase") if key is not None else resolve_backup_key(root, create=False)
+    )
+    with tempfile.TemporaryDirectory(prefix=".axiom-verify-") as temporary:
+        decrypted = Path(temporary) / "decrypted.zip"
+        decrypt_file(archive_path, decrypted, resolved_key)
+        return _verify_zip_archive(decrypted)
 
 
 def build_archive(workspace, destination):
@@ -213,31 +235,36 @@ class BackupManager:
             "running": self.lock.locked(),
             "last_backup": last,
             "cloud_status": "Check Google Drive for desktop to confirm upload.",
+            "encrypted": True,
+            "key_source": backup_key_source(self.root),
         }
 
-    def create(self, account_id):
+    def create(self, account_id, *, passphrase: str | None = None):
         if not self.lock.acquire(blocking=False):
             raise HTTPException(409, "An Axiom backup is already running.")
         try:
+            key, key_source = resolve_backup_key(self.root, passphrase=passphrase, create=True)
             target = drive_destination(account_id, self.root)
             with tempfile.TemporaryDirectory(prefix="axiom-backup-") as temporary:
                 archive = Path(temporary) / "backup.zip"
+                encrypted_archive = Path(temporary) / "backup.zip.enc"
                 manifest = build_archive(self.root, archive)
+                encrypt_file(archive, encrypted_archive, key)
                 # Recheck the account is mounted before creating any destination folders.
                 if drive_destination(account_id, self.root) != target:
                     raise ValueError("Google Drive destination changed during backup.")
                 target.mkdir(exist_ok=True, mode=0o700)
                 stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-                name = f"axiom-{stamp}-{uuid.uuid4().hex[:8]}.zip"
+                name = f"axiom-{stamp}-{uuid.uuid4().hex[:8]}.zip.enc"
                 partial = target / ("." + name + ".partial")
                 final = target / name
                 try:
-                    with archive.open("rb") as source, partial.open("xb") as copied:
+                    with encrypted_archive.open("rb") as source, partial.open("xb") as copied:
                         os.chmod(partial, 0o600)
                         shutil.copyfileobj(source, copied, length=1024 * 1024)
                         copied.flush()
                         os.fsync(copied.fileno())
-                    if file_hash(partial) != file_hash(archive):
+                    if file_hash(partial) != file_hash(encrypted_archive):
                         raise ValueError("Backup destination checksum failed.")
                     partial.rename(final)
                 finally:
@@ -247,9 +274,12 @@ class BackupManager:
                     "account_id": account_id,
                     "path": str(final),
                     "bytes": final.stat().st_size,
-                    "sha256": file_hash(archive),
+                    "sha256": file_hash(encrypted_archive),
                     "counts": manifest["counts"],
                     "verified": True,
+                    "encrypted": True,
+                    "encryption_format": ENCRYPTION_LABEL,
+                    "key_source": key_source,
                     "cloud_status": "Upload managed by Google Drive for desktop; not confirmed by Axiom.",
                 }
                 # The completed archive is authoritative if local status persistence fails.
@@ -267,6 +297,7 @@ class BackupManager:
 class BackupRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     account_id: str = Field(min_length=1, max_length=250)
+    passphrase: str | None = Field(default=None, min_length=12, max_length=256)
 
 
 def register_backups(app, store):
@@ -280,6 +311,6 @@ def register_backups(app, store):
     @app.post("/api/backups", status_code=201)
     def create(body: BackupRequest):
         try:
-            return manager.create(body.account_id)
+            return manager.create(body.account_id, passphrase=body.passphrase)
         except (ValueError, OSError, RuntimeError, sqlite3.Error, zipfile.BadZipFile, KeyError) as exc:
             raise HTTPException(422, f"Backup could not be completed: {exc}") from exc

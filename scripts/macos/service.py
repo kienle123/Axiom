@@ -29,7 +29,8 @@ from backend.core.auth import (
 )
 from backend.core.locations import SERVICE_LABEL
 from backend.core.store import uid
-from backend.run import workspace_lock
+from backend.run import rotate_launchd_logs, workspace_lock
+from backend.workspace.backup_crypto import resolve_backup_key
 from backend.workspace.migration import (
     backup_database,
     inspect_workspace,
@@ -42,6 +43,7 @@ from scripts.macos.credentials import (
     enforce_private_env_permissions,
     migrate_api_key,
     store_api_key,
+    store_backup_key,
 )
 from scripts.macos.releases import (
     DEFAULT_PORT,
@@ -257,6 +259,7 @@ def install(source: Path, locations: Locations, *, port=DEFAULT_PORT, explicit_d
             file = locations.logs / name
             file.touch(mode=0o600, exist_ok=True)
             file.chmod(0o600)
+        rotate_launchd_logs(locations.logs)
         was_loaded = is_loaded(locations)
         old_plist = locations.agent.read_bytes() if locations.agent.is_file() else None
         old_config = locations.config.read_bytes() if locations.config.exists() else None
@@ -430,6 +433,8 @@ def main(argv=None):
             "set-api-key",
             "migrate-api-key",
             "clear-api-key",
+            "backup-key",
+            "set-backup-key",
         ],
     )
     parser.add_argument("--source", type=Path, default=SOURCE_ROOT)
@@ -486,6 +491,7 @@ def main(argv=None):
         elif args.command in {"start", "restart"}:
             if not locations.agent.is_file():
                 raise RuntimeError("Install the service first")
+            rotate_launchd_logs(locations.logs)
             saved = metadata(locations)
             port = saved.get("port", DEFAULT_PORT)
             previous = health(port, token=read_auth_token(locations.data))
@@ -534,6 +540,7 @@ def main(argv=None):
                 active = active_release_path(locations)
                 pruned_releases = prune_releases(locations, active, keep=args.keep_releases)
                 pruned_backups = prune_update_backups(locations, keep=args.keep_backups)
+                rotated_logs = rotate_launchd_logs(locations.logs)
             print(
                 json.dumps(
                     {
@@ -546,6 +553,7 @@ def main(argv=None):
                             "count": len(pruned_backups),
                             "names": sorted(path.name for path in pruned_backups),
                         },
+                        "rotated_logs": rotated_logs,
                     },
                     indent=2,
                 )
@@ -585,6 +593,16 @@ def main(argv=None):
             )
         elif args.command == "clear-api-key":
             print(json.dumps(clear_api_key(locations), indent=2))
+        elif args.command == "backup-key":
+            key_value, _ = resolve_backup_key(locations.data, create=True)
+            print(key_value)
+        elif args.command == "set-backup-key":
+            raw_backup_key = (
+                sys.stdin.read().strip()
+                if not sys.stdin.isatty()
+                else getpass.getpass("Enter AXIOM_BACKUP_KEY (min 12 chars): ").strip()
+            )
+            print(json.dumps(store_backup_key(raw_backup_key), indent=2))
     except (RuntimeError, OSError, ValueError, subprocess.CalledProcessError) as exc:
         detail = (
             exc.stderr.strip() if isinstance(exc, subprocess.CalledProcessError) and exc.stderr else str(exc)

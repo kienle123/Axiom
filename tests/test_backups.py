@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from backend.core.store import ALL_TABLES, now, uid
 from backend.main import create_app
 from backend.workspace import backups
+from backend.workspace.backup_crypto import ENCRYPTION_MAGIC
 from backend.workspace.migration import inspect_workspace, readonly_database
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -75,9 +76,13 @@ def test_full_backup_restores_graph_pdfs_math_and_history_without_secrets(fixtur
     result = response.json()
     archive = Path(result["path"])
     assert archive.parent == folder and archive.is_file() and result["verified"]
+    assert archive.name.endswith(".zip.enc") and result["encrypted"] is True
     assert archive.stat().st_mode & 0o777 == 0o600
+    raw_bytes = archive.read_bytes()
+    assert raw_bytes.startswith(ENCRYPTION_MAGIC)
+    assert b"PK\x03\x04" not in raw_bytes and b"SQLite format 3" not in raw_bytes
     assert "not confirmed" in result["cloud_status"]
-    manifest = backups.verify_archive(archive)
+    manifest = backups.verify_archive(archive, root=root)
     assert set(manifest["files"]) == {
         "knowledge.sqlite",
         f"documents/{doc['id']}.pdf",
@@ -85,7 +90,7 @@ def test_full_backup_restores_graph_pdfs_math_and_history_without_secrets(fixtur
     }
     assert not any("-wal" in name or "-shm" in name for name in manifest["files"])
     restored = tmp_path / "restored"
-    cli.extract_verified(archive, restored)
+    cli.extract_verified(archive, restored, root=root)
     assert table_rows(restored) == before == table_rows(root)
     assert inspect_workspace(restored) == manifest["counts"]
     assert (restored / "documents" / (doc["id"] + ".pdf")).read_bytes() == (
@@ -111,7 +116,7 @@ def test_snapshot_includes_committed_wal_records(fixture, tmp_path):
         assert (root / "knowledge.sqlite-wal").stat().st_size > 0
         result = client.post("/api/backups", json={"account_id": ACCOUNT}).json()
         target = tmp_path / "restored"
-        cli.extract_verified(Path(result["path"]), target)
+        cli.extract_verified(Path(result["path"]), target, root=root)
         with readonly_database(target / "knowledge.sqlite") as db:
             assert (
                 db.execute("SELECT note FROM revisions WHERE entity_id='wal-probe'").fetchone()[0]
@@ -138,7 +143,7 @@ def test_database_edits_during_asset_copy_do_not_change_snapshot(fixture, tmp_pa
     response = client.post("/api/backups", json={"account_id": ACCOUNT})
     assert response.status_code == 201, response.text
     restored = tmp_path / "restored"
-    cli.extract_verified(Path(response.json()["path"]), restored)
+    cli.extract_verified(Path(response.json()["path"]), restored, root=root)
     assert table_rows(restored) == before
     assert len(table_rows(root)["revisions"]) == len(before["revisions"]) + 1
 
@@ -200,15 +205,27 @@ def test_copy_failure_cleans_partial_archive(fixture, monkeypatch):
 
 
 def test_tampered_or_unsafe_archives_fail_and_restore_never_overwrites(fixture, tmp_path):
-    _, client, _, _, _ = fixture
+    _, client, root, _, _ = fixture
     result = client.post("/api/backups", json={"account_id": ACCOUNT}).json()
     path = Path(result["path"])
     target = tmp_path / "existing"
     target.mkdir()
     with pytest.raises(ValueError, match="never overwritten"):
-        cli.extract_verified(path, target)
+        cli.extract_verified(path, target, root=root)
+
+    tampered_enc = tmp_path / "tampered.zip.enc"
+    raw = bytearray(path.read_bytes())
+    raw[len(ENCRYPTION_MAGIC) + 40] ^= 0xFF
+    tampered_enc.write_bytes(bytes(raw))
+    with pytest.raises(ValueError, match="wrong key or tampered"):
+        backups.verify_archive(tampered_enc, root=root)
+    with pytest.raises(ValueError, match="wrong key or tampered"):
+        backups.verify_archive(path, key="wrong-passphrase-123")
+
+    plain = tmp_path / "plain.zip"
+    backups.build_archive(root, plain)
     broken = tmp_path / "broken.zip"
-    with zipfile.ZipFile(path) as original, zipfile.ZipFile(broken, "w") as archive:
+    with zipfile.ZipFile(plain) as original, zipfile.ZipFile(broken, "w") as archive:
         for name in original.namelist():
             archive.writestr(name, b"changed" if name == "knowledge.sqlite" else original.read(name))
     with pytest.raises(ValueError, match="checksum"):
@@ -261,11 +278,27 @@ def test_drive_disconnect_after_build_does_not_create_local_fake_mount(fixture, 
 
 
 def test_repeated_backups_keep_distinct_complete_archives(fixture):
-    _, client, _, folder, _ = fixture
+    _, client, root, folder, _ = fixture
     first = client.post("/api/backups", json={"account_id": ACCOUNT}).json()
     second = client.post("/api/backups", json={"account_id": ACCOUNT}).json()
-    assert first["path"] != second["path"] and len(list(folder.glob("*.zip"))) == 2
-    assert backups.verify_archive(Path(first["path"]))["counts"] == second["counts"]
+    assert first["path"] != second["path"] and len(list(folder.glob("*.zip.enc"))) == 2
+    assert backups.verify_archive(Path(first["path"]), root=root)["counts"] == second["counts"]
+
+
+def test_passphrase_backup_encrypts_with_explicit_secret(fixture, tmp_path):
+    _, client, root, _, _ = fixture
+    passphrase = "my-strong-research-passphrase"  # noqa: S105
+    response = client.post("/api/backups", json={"account_id": ACCOUNT, "passphrase": passphrase})
+    assert response.status_code == 201, response.text
+    result = response.json()
+    assert result["encrypted"] is True and result["key_source"] == "passphrase"
+    archive = Path(result["path"])
+    manifest = backups.verify_archive(archive, key=passphrase)
+    restored = tmp_path / "restored-passphrase"
+    cli.extract_verified(archive, restored, key=passphrase)
+    assert inspect_workspace(restored) == manifest["counts"]
+    with pytest.raises(ValueError, match="not found|wrong key"):
+        backups.verify_archive(archive, root=root)
 
 
 def test_account_discovery_uses_only_available_google_drive_mounts(tmp_path, monkeypatch):

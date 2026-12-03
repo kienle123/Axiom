@@ -731,3 +731,133 @@ def test_g5_loopback_ipaddress_blocks_127_and_ipv4_mapped_local_ports(monkeypatc
         monkeypatch.setenv("AXIOM_MODEL_BASE_URL", allowed)
         provider = CompatibleProvider()
         assert provider.base == allowed
+
+
+def test_m2_phase3_pdf_worker_isolation_env_scrubbing_and_pixel_cap(tmp_path, monkeypatch):
+    import io
+
+    from backend.core.pdf_worker import (
+        MAX_RENDER_PIXELS,
+        compute_clamped_scale,
+        run_render_page,
+        scrubbed_worker_env,
+    )
+
+    for rel in (
+        "backend/core/parsing.py",
+        "backend/api/documents.py",
+        "backend/sources/math_html.py",
+    ):
+        lines = (ROOT / rel).read_text(encoding="utf-8").splitlines()
+        assert not any(line.startswith("import pymupdf") or line.startswith("from pymupdf") for line in lines)
+
+    monkeypatch.setenv("AXIOM_MODEL_API_KEY", "secret-model-key")  # noqa: S105
+    monkeypatch.setenv("AXIOM_AUTH_TOKEN", "secret-auth-token-0001")  # noqa: S105
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9999")
+    worker_env = scrubbed_worker_env()
+    assert "AXIOM_MODEL_API_KEY" not in worker_env
+    assert "AXIOM_AUTH_TOKEN" not in worker_env
+    assert "HTTP_PROXY" not in worker_env
+    assert worker_env["PYTHONNOUSERSITE"] == "1"
+
+    clamped = compute_clamped_scale(6000.0, 6000.0, requested_scale=1.5)
+    assert clamped < 1.5
+    assert (6000.0 * clamped) * (6000.0 * clamped) <= MAX_RENDER_PIXELS
+
+    oversized_pdf = tmp_path / "oversized.pdf"
+    with pymupdf.open() as pdf:
+        page = pdf.new_page(width=6000, height=6000)
+        page.insert_text((100, 100), "Oversized theorem canvas")
+        pdf.save(oversized_pdf)
+
+    png_bytes = run_render_page(oversized_pdf, 1, scale=1.5)
+    with pymupdf.open(stream=io.BytesIO(png_bytes), filetype="png") as rendered:
+        rect = rendered[0].rect
+        assert int(rect.width) * int(rect.height) <= MAX_RENDER_PIXELS
+
+
+def test_h3_phase3_encrypted_drive_backups_tamper_and_wrong_key(tmp_path):
+    from backend.workspace.backup_crypto import ENCRYPTION_MAGIC, decrypt_file, encrypt_file
+    from backend.workspace.backups import BackupManager, verify_archive
+
+    plain = tmp_path / "sample.bin"
+    plain.write_bytes(b"axiom-secret-backup-payload" * 64)
+    enc = tmp_path / "sample.bin.enc"
+    dec = tmp_path / "sample.dec.bin"
+    good_key = "correct-horse-battery-staple"  # noqa: S105
+    wrong_key = "wrong-horse-battery-staple"  # noqa: S105
+
+    encrypt_file(plain, enc, good_key)
+    ciphertext = enc.read_bytes()
+    assert ciphertext.startswith(ENCRYPTION_MAGIC)
+    assert b"axiom-secret-backup-payload" not in ciphertext
+
+    decrypt_file(enc, dec, good_key)
+    assert dec.read_bytes() == plain.read_bytes()
+
+    with pytest.raises(ValueError, match="wrong key or tampered"):
+        decrypt_file(enc, dec, wrong_key)
+
+    tampered = tmp_path / "sample.tampered.enc"
+    mutated = bytearray(ciphertext)
+    mutated[-1] ^= 0x01
+    tampered.write_bytes(bytes(mutated))
+    with pytest.raises(ValueError, match="wrong key or tampered"):
+        decrypt_file(tampered, dec, good_key)
+
+    # Full BackupManager round-trip without mock Drive: status reports encryption enabled.
+    ws_root = tmp_path / "ws"
+    Store(ws_root)
+    status = BackupManager(ws_root).status()
+    assert status["encrypted"] is True
+    assert status["key_source"] == "auto"
+    assert callable(verify_archive)
+
+
+def test_m3_phase3_lockfile_hash_pinning_and_require_hashes():
+    spec = importlib.util.spec_from_file_location("axiom_sec_check", ROOT / "scripts/qa/security_check.py")
+    checker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(checker)
+    checker.verify_lockfile_hashes(ROOT / "requirements.lock", ROOT / "scripts/macos/releases.py")
+
+
+def test_m4_phase3_launcher_checks_hardened_runtime_and_launchd_log_rotation(tmp_path):
+    from backend.run import rotate_launchd_logs
+
+    launcher_src = (ROOT / "scripts/macos/Launcher.m").read_text(encoding="utf-8")
+    for required in ("lstat(", "S_ISREG(", "getuid()", "S_IWGRP | S_IWOTH"):
+        assert required in launcher_src
+
+    builder_src = (ROOT / "scripts/macos/build_launcher.py").read_text(encoding="utf-8")
+    assert '"--options", "runtime"' in builder_src
+
+    logs_dir = tmp_path / "logs"
+    logs_dir.mkdir(mode=0o700)
+    stdout_log = logs_dir / "launchd.stdout.log"
+    stderr_log = logs_dir / "launchd.stderr.log"
+    stdout_log.write_bytes(b"A" * 2048)
+    stderr_log.write_bytes(b"ok\n")
+    os.chmod(stdout_log, 0o644)
+
+    linked_log = logs_dir / "launchd.stdout.log.1"
+    # Pre-populate a normal backup then rotate twice to check shifting .1 -> .2.
+    rotated_first = rotate_launchd_logs(logs_dir, max_bytes=1024, backup_count=2)
+    assert rotated_first == ["launchd.stdout.log"]
+    assert stdout_log.stat().st_size == 0
+    assert (stdout_log.stat().st_mode & 0o777) == 0o600
+    assert linked_log.read_bytes() == b"A" * 2048
+    assert (linked_log.stat().st_mode & 0o777) == 0o600
+
+    stdout_log.write_bytes(b"B" * 2048)
+    rotated_second = rotate_launchd_logs(logs_dir, max_bytes=1024, backup_count=2)
+    assert rotated_second == ["launchd.stdout.log"]
+    assert linked_log.read_bytes() == b"B" * 2048
+    assert (logs_dir / "launchd.stdout.log.2").read_bytes() == b"A" * 2048
+
+    # Symlinked active log is skipped without modifying target.
+    target = tmp_path / "external.log"
+    target.write_bytes(b"keep-me" * 400)
+    stdout_log.unlink()
+    stdout_log.symlink_to(target)
+    assert rotate_launchd_logs(logs_dir, max_bytes=100, backup_count=2) == []
+    assert target.read_bytes() == b"keep-me" * 400

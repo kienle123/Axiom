@@ -5,6 +5,7 @@ import copy
 import logging
 import os
 import re
+import shutil
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -53,6 +54,43 @@ class RedactQueryStringFilter(logging.Filter):
         elif not record.args and isinstance(record.msg, str) and "?" in record.msg:
             record.msg = re.sub(r'(\s/\S*?)\?[^\s"]+', r"\1?<redacted>", record.msg)
         return True
+
+
+def rotate_launchd_logs(
+    directory: Path, *, max_bytes: int = 5 * 1024 * 1024, backup_count: int = 3
+) -> list[str]:
+    """Rotate oversized launchd stdout/stderr logs in place without breaking open file descriptors."""
+    if directory.is_symlink() or not directory.is_dir() or backup_count < 1 or max_bytes < 1:
+        return []
+    rotated: list[str] = []
+    for name in ("launchd.stdout.log", "launchd.stderr.log"):
+        active = directory / name
+        if active.is_symlink() or not active.is_file():
+            continue
+        active.chmod(0o600)
+        if active.stat().st_size <= max_bytes:
+            continue
+        for index in range(backup_count - 1, 0, -1):
+            src = directory / f"{name}.{index}"
+            dst = directory / f"{name}.{index + 1}"
+            if dst.is_symlink():
+                dst.unlink(missing_ok=True)
+            if src.exists() and not src.is_symlink() and src.is_file():
+                src.replace(dst)
+                dst.chmod(0o600)
+        first_backup = directory / f"{name}.1"
+        if first_backup.is_symlink():
+            first_backup.unlink(missing_ok=True)
+        out_fd = os.open(first_backup, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(out_fd, "wb") as dst_handle, active.open("rb") as src_handle:
+            shutil.copyfileobj(src_handle, dst_handle, length=1024 * 1024)
+        first_backup.chmod(0o600)
+        # Truncate in place so launchd continues appending to the existing inode/fd cleanly.
+        trunc_fd = os.open(active, os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        os.close(trunc_fd)
+        active.chmod(0o600)
+        rotated.append(name)
+    return rotated
 
 
 def log_configuration(directory: Path):
@@ -152,7 +190,11 @@ def main(argv=None):
                     f"Recorded {recovered} interrupted extraction run(s); no requests were retried.",
                     flush=True,
                 )
-            config = log_configuration(args.log_dir) if args.log_dir else console_log_configuration()
+            if args.log_dir:
+                rotate_launchd_logs(args.log_dir)
+                config = log_configuration(args.log_dir)
+            else:
+                config = console_log_configuration()
             # The lock remains held until Uvicorn has shut down fully.
             uvicorn.run(
                 "backend.main:create_app",

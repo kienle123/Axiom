@@ -934,6 +934,8 @@ export interface components {
         BackupRequest: {
             /** Account Id */
             account_id: string;
+            /** Passphrase */
+            passphrase?: string | null;
         };
         /** Body_upload_api_documents_post */
         Body_upload_api_documents_post: {

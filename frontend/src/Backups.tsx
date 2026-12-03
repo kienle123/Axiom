@@ -9,6 +9,9 @@ type Backup = {
   path: string;
   bytes: number;
   verified: boolean;
+  encrypted?: boolean;
+  encryption_format?: string;
+  key_source?: string;
   cloud_status: string;
   warning?: string;
   counts: Record<string, number>;
@@ -18,6 +21,8 @@ type Status = {
   running: boolean;
   last_backup: Backup | null;
   cloud_status: string;
+  encrypted?: boolean;
+  key_source?: string;
 };
 const size = (bytes: number) =>
   bytes < 1024 * 1024
@@ -27,6 +32,7 @@ const size = (bytes: number) =>
 export default function Backups({ onClose }: { onClose: () => void }) {
   const [status, setStatus] = useState<Status | null>(null);
   const [account, setAccount] = useState('');
+  const [passphrase, setPassphrase] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState<Backup | null>(null);
@@ -56,13 +62,20 @@ export default function Backups({ onClose }: { onClose: () => void }) {
     return () => clearInterval(timer);
   }, [status?.running, busy]);
   async function backup() {
+    const trimmedPassphrase = passphrase.trim();
+    if (trimmedPassphrase && trimmedPassphrase.length < 12) {
+      setError('Backup passphrase must be at least 12 characters, or leave blank to use the stored key.');
+      return;
+    }
     setBusy(true);
     setError('');
     setSaved(null);
     try {
+      const payload: { account_id: string; passphrase?: string } = { account_id: account };
+      if (trimmedPassphrase) payload.passphrase = trimmedPassphrase;
       const result = await api<Backup>('/backups', {
         method: 'POST',
-        body: JSON.stringify({ account_id: account }),
+        body: JSON.stringify(payload),
       });
       setSaved(result);
       await refresh();
@@ -118,10 +131,21 @@ export default function Backups({ onClose }: { onClose: () => void }) {
           <span>{selected.path}</span>
         </p>
       )}
+      <label className="field-label">
+        Encryption passphrase (optional; min 12 characters)
+        <input
+          type="password"
+          value={passphrase}
+          disabled={running}
+          onChange={(e) => setPassphrase(e.target.value)}
+          placeholder="Leave blank to use your stored Axiom Keychain/workspace backup key"
+          autoComplete="new-password"
+        />
+      </label>
       <p className="backup-note">
-        Each backup is a full ZIP snapshot and uses additional storage. Previous backups are kept. Model keys,
-        logs and rebuildable caches are excluded. Backups contain your research text and PDFs; access follows
-        the destination folder’s Google Drive permissions.
+        Each backup is encrypted client-side (AES-256-CBC + HMAC-SHA256) before writing a full snapshot to
+        Google Drive. Model keys, logs and rebuildable caches are excluded; back up your recovery key with{' '}
+        <code>axiomctl backup-key</code>.
       </p>
       {error && (
         <p role="alert" className="error-copy">

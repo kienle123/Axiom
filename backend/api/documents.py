@@ -6,12 +6,12 @@ import threading
 from collections import OrderedDict
 from pathlib import Path
 
-import pymupdf
 from fastapi import File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 
 from ..core.models import Knowledge, NodeType
 from ..core.parsing import parse_pdf
+from ..core.pdf_worker import run_render_page
 from ..core.store import dump, now, revision, uid
 from ..sources.citations import index_document
 from .common import require
@@ -190,9 +190,10 @@ def register_documents(app, store, root: Path):
             if cached is not None:
                 page_cache.move_to_end(cache_key)
                 return Response(cached, media_type="image/png", headers=headers)
-        with pymupdf.open(store.root / "documents" / f"{document_id}.pdf") as document:
-            pix = document[page - 1].get_pixmap(matrix=pymupdf.Matrix(1.5, 1.5), alpha=False)
-            png = pix.tobytes("png")
+        try:
+            png = run_render_page(store.root / "documents" / f"{document_id}.pdf", page, scale=1.5)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
         with page_cache_lock:
             page_cache[cache_key] = png
             page_cache.move_to_end(cache_key)
