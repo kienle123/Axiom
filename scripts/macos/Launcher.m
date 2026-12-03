@@ -46,13 +46,23 @@
             && url.port.integerValue <= 65535 && !url.user && !url.password && !url.query;
         if (!valid) {
             NSString *detail = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @"No status response was returned.";
+            NSRegularExpression *tokenPattern = [NSRegularExpression regularExpressionWithPattern:@"#axiom_token=[^\\s\"']+" options:0 error:NULL];
+            if (tokenPattern) {
+                detail = [tokenPattern stringByReplacingMatchesInString:detail options:0 range:NSMakeRange(0, detail.length) withTemplate:@"#axiom_token=[redacted]"];
+            }
             NSString *message = [NSString stringWithFormat:@"Check the service logs with:\n\n\"%@\" logs\n\n%@", control, detail];
             dispatch_async(dispatch_get_main_queue(), ^{ [self showError:message]; });
             return;
         }
         dispatch_async(dispatch_get_main_queue(), ^{
             if (![[NSWorkspace sharedWorkspace] openURL:url]) {
-                [self showError:[NSString stringWithFormat:@"Open your browser and visit %@", url.absoluteString]];
+                NSURLComponents *displayComponents = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
+                displayComponents.fragment = nil;
+                displayComponents.query = nil;
+                displayComponents.user = nil;
+                displayComponents.password = nil;
+                NSString *safeUrl = displayComponents.string ?: [NSString stringWithFormat:@"http://127.0.0.1:%@", url.port ?: @""];
+                [self showError:[NSString stringWithFormat:@"Open your browser and visit %@", safeUrl]];
             } else {
                 [NSApp terminate:nil];
             }

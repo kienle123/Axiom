@@ -1,9 +1,11 @@
 """Automated Phase 1 cybersecurity regression tests."""
 
+import asyncio
 import hashlib
 import importlib.util
 import json
 import os
+import re
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -313,8 +315,14 @@ def test_l1_l3_sql_allowlist_and_project_docs_relative_links():
         validated_table("nodes; DROP TABLE nodes")
 
     for doc in ("PROJECT/DECISIONS.md", "PROJECT/ISSUES.md"):
-        assert "file:///Users/" not in (ROOT / doc).read_text(encoding="utf-8")
-    assert "file:///Users/<user>/" not in (ROOT / "PROJECT/SECURITY.md").read_text(encoding="utf-8")
+        assert re.search(r"file:///Users/", (ROOT / doc).read_text(encoding="utf-8")) is None
+    assert (
+        re.search(
+            r"file:///Users/[A-Za-z0-9_][A-Za-z0-9._-]*",
+            (ROOT / "PROJECT/SECURITY.md").read_text(encoding="utf-8"),
+        )
+        is None
+    )
 
 
 def test_h1_phase2_session_auth_tokens_cookies_csrf_and_rotation(tmp_path):
@@ -499,11 +507,40 @@ def test_h3_phase2_keychain_helpers_and_service_migration(tmp_path, monkeypatch)
     os.chmod(locations.config, 0o600)
 
     result = svc.migrate_api_key(locations)
-    assert result == {"migrated": True, "stored": "keychain", "env_cleaned": True}
+    assert result == {
+        "migrated": True,
+        "stored": "keychain",
+        "env_cleaned": True,
+        "source_env_cleaned": False,
+    }
     assert core_secrets.get_keychain_secret() == "migrated-secret-xyz"
     assert "migrated-secret-xyz" not in locations.config.read_text(encoding="utf-8")
     assert "AXIOM_MODEL_API_KEY" not in locations.config.read_text(encoding="utf-8")
     assert (locations.config.stat().st_mode & 0o777) == 0o600
+
+    # Legacy checkout .env with permissive 0o644 mode is tightened and warned unless clean_source=True.
+    source_dir = tmp_path / "checkout"
+    source_dir.mkdir(mode=0o755)
+    source_env = source_dir / ".env"
+    source_env.write_text("AXIOM_MODEL=gpt-test\nAXIOM_MODEL_API_KEY=legacy-checkout-key\n", encoding="utf-8")
+    os.chmod(source_env, 0o644)
+
+    warned = svc.migrate_api_key(locations, source=source_dir)
+    assert warned["migrated"] is True
+    assert warned["source_env_cleaned"] is False
+    assert "warning" in warned
+    assert (source_env.stat().st_mode & 0o777) == 0o600
+
+    cleaned = svc.migrate_api_key(locations, source=source_dir, clean_source=True)
+    assert cleaned == {
+        "migrated": True,
+        "stored": "keychain",
+        "env_cleaned": False,
+        "source_env_cleaned": True,
+    }
+    assert "legacy-checkout-key" not in source_env.read_text(encoding="utf-8")
+    assert "AXIOM_MODEL_API_KEY" not in source_env.read_text(encoding="utf-8")
+    assert (source_env.stat().st_mode & 0o777) == 0o600
 
 
 def test_l4_phase2_uvicorn_access_log_redacts_query_strings(tmp_path):
@@ -546,3 +583,151 @@ def test_l4_phase2_uvicorn_access_log_redacts_query_strings(tmp_path):
     console_cfg = console_log_configuration()
     assert "redact_query" in console_cfg["filters"]
     assert "redact_query" in console_cfg["loggers"]["uvicorn.access"]["filters"]
+
+
+def test_g2_body_limit_multipart_spoof_delete_and_chunked_streaming(tmp_path):
+    app = create_app(tmp_path / "data", allow_test_host=False, require_auth=False)
+    client = TestClient(app, base_url="http://127.0.0.1:8000")
+    local_headers = {"Host": "127.0.0.1:8000", "Origin": "http://127.0.0.1:8000"}
+
+    # Spoofing Content-Type: multipart/form-data on non-upload routes must still hit the 2 MiB limit.
+    oversized = b"x" * (2 * 1024 * 1024 + 64)
+    spoofed_multipart = client.post(
+        "/api/projects",
+        headers={**local_headers, "Content-Type": "multipart/form-data; boundary=----axiom"},
+        content=oversized,
+    )
+    assert spoofed_multipart.status_code == 413
+
+    # Oversized DELETE JSON bodies are rejected before reaching handlers.
+    oversized_delete = client.request(
+        "DELETE",
+        "/api/projects/nonexistent-project",
+        headers={**local_headers, "Content-Type": "application/json"},
+        content=b'{"pad":"' + b"a" * (2 * 1024 * 1024) + b'"}',
+    )
+    assert oversized_delete.status_code == 413
+
+    # Real chunked streaming without Content-Length is bounded incrementally at 2 MiB.
+    async def run_chunked_stream() -> int:
+        async def chunk_gen():
+            for _ in range(33):
+                yield b"c" * (64 * 1024)
+
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8000") as async_client:
+            res = await async_client.post(
+                "/api/projects",
+                headers={**local_headers, "Content-Type": "application/json"},
+                content=chunk_gen(),
+            )
+            return res.status_code
+
+    assert asyncio.run(run_chunked_stream()) == 413
+
+    # Legitimate POST /api/documents multipart uploads above 2 MiB (and under 26 MiB) are not 413-rejected.
+    project = client.post("/api/projects", headers=local_headers, json={"name": "Upload Cap"}).json()
+    medium_pdf_like = client.post(
+        "/api/documents",
+        headers=local_headers,
+        data={"project_id": project["id"]},
+        files={"file": ("medium.txt", b"theorem\n" * (300 * 1024), "text/plain")},
+    )
+    assert medium_pdf_like.status_code != 413
+
+
+def test_g3_logout_csrf_revocation_ttl_bootstrap_launcher_minlen_and_rate_limit(tmp_path, monkeypatch):
+    from backend.core.auth import (
+        AUTH_FILE_NAME,
+        SESSION_COOKIE_NAME,
+        issue_session_cookies,
+        read_auth_token,
+        verify_session_cookie,
+    )
+
+    data_dir = tmp_path / "data"
+    app = create_app(data_dir, allow_test_host=False, require_auth=True)
+    client = TestClient(app, base_url="http://127.0.0.1:8000")
+    master_token = (data_dir / AUTH_FILE_NAME).read_text(encoding="utf-8").strip()
+    spoofed = {
+        "Host": "127.0.0.1:8000",
+        "Origin": "http://127.0.0.1:8000",
+        "Sec-Fetch-Site": "same-origin",
+    }
+
+    # Bootstrap requires master header token; cookie sessions alone are forbidden (403).
+    assert client.post("/api/auth/session", headers=spoofed, json={"token": master_token}).status_code == 200
+    saved_session = client.cookies.get(SESSION_COOKIE_NAME)
+    saved_csrf = client.cookies.get("axiom_csrf")
+    assert saved_session and saved_csrf
+    assert (
+        client.post("/api/auth/bootstrap", headers={**spoofed, "X-Axiom-CSRF": saved_csrf}).status_code == 403
+    )
+
+    # Logout without CSRF fails closed (403); valid CSRF logout revokes the saved session server-side.
+    assert client.post("/api/auth/logout", headers=spoofed).status_code == 403
+    assert client.post("/api/auth/logout", headers={**spoofed, "X-Axiom-CSRF": saved_csrf}).status_code == 200
+
+    replayed = TestClient(app, base_url="http://127.0.0.1:8000")
+    replayed.cookies.set(SESSION_COOKIE_NAME, saved_session)
+    assert replayed.get("/api/health", headers=spoofed).status_code == 401
+
+    # Expired signed session cookies are rejected even without revocation.
+    expired_cookie, _ = issue_session_cookies(master_token, ttl_seconds=10, now=1_700_000_000)
+    assert verify_session_cookie(master_token, expired_cookie, now=1_700_000_011) is None
+    replayed.cookies.set(SESSION_COOKIE_NAME, expired_cookie)
+    assert replayed.get("/api/health", headers=spoofed).status_code == 401
+
+    # Single-use bootstrap code exchanges once via /api/auth/session and cannot be replayed.
+    bootstrap_res = client.post(
+        "/api/auth/bootstrap",
+        headers={"Host": "127.0.0.1:8000", "X-Axiom-Token": master_token},
+    )
+    assert bootstrap_res.status_code == 200
+    bootstrap_code = bootstrap_res.json()["code"]
+    assert bootstrap_code != master_token
+    first_exchange = client.post("/api/auth/session", headers=spoofed, json={"token": bootstrap_code})
+    assert first_exchange.status_code == 200
+    second_exchange = client.post("/api/auth/session", headers=spoofed, json={"token": bootstrap_code})
+    assert second_exchange.status_code == 401
+
+    # Failed /api/auth/session attempts trigger 429 throttling with Retry-After after 5 failures.
+    fresh_app = create_app(tmp_path / "data_rl", allow_test_host=False, require_auth=True)
+    rl_client = TestClient(fresh_app, base_url="http://127.0.0.1:8000")
+    for _ in range(5):
+        failed = rl_client.post("/api/auth/session", headers=spoofed, json={"token": "wrong-attempt-0000"})
+        assert failed.status_code == 401
+    throttled = rl_client.post("/api/auth/session", headers=spoofed, json={"token": "wrong-attempt-0000"})
+    assert throttled.status_code == 429
+    assert int(throttled.headers["Retry-After"]) >= 1
+
+    # Short AXIOM_AUTH_TOKEN (< 16 chars) fails closed.
+    monkeypatch.setenv("AXIOM_AUTH_TOKEN", "too-short")
+    with pytest.raises(ValueError, match="at least 16 characters"):
+        read_auth_token(tmp_path / "short_env")
+    monkeypatch.delenv("AXIOM_AUTH_TOKEN", raising=False)
+
+    # Launcher.m strips URL fragments and redacts #axiom_token= from fallback error alerts.
+    launcher_src = (ROOT / "scripts/macos/Launcher.m").read_text(encoding="utf-8")
+    assert "displayComponents.fragment = nil" in launcher_src
+    assert "#axiom_token=[redacted]" in launcher_src
+
+
+def test_g5_loopback_ipaddress_blocks_127_and_ipv4_mapped_local_ports(monkeypatch):
+    monkeypatch.setenv("AXIOM_MODEL", "mock-model")
+    monkeypatch.setenv("AXIOM_MODEL_API_KEY", "test-key")
+    for blocked in (
+        "http://127.0.0.2:8000/v1",
+        "http://127.0.0.2:23119/v1",
+        "http://[::ffff:127.0.0.1]:8000/v1",
+        "http://[::ffff:127.0.0.1]:23119/v1",
+        "http://sub.localhost:8000/v1",
+    ):
+        monkeypatch.setenv("AXIOM_MODEL_BASE_URL", blocked)
+        with pytest.raises(ValueError, match="Axiom or local Zotero"):
+            CompatibleProvider()
+
+    for allowed in ("http://127.0.0.2:1234/v1", "http://[::ffff:127.0.0.1]:1234/v1"):
+        monkeypatch.setenv("AXIOM_MODEL_BASE_URL", allowed)
+        provider = CompatibleProvider()
+        assert provider.base == allowed

@@ -118,6 +118,8 @@ def main(argv=None):
     if env_file:
         if not env_file.is_file():
             parser.error(f"Configuration file not found: {env_file}")
+        if not env_file.is_symlink():
+            env_file.chmod(0o600)
         load_dotenv(env_file, override=False)
     root = data_directory(args.data_dir)
     # Never quietly create an empty workspace while legacy research remains behind.

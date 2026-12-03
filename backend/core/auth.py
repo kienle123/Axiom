@@ -5,7 +5,8 @@ import hmac
 import os
 import secrets
 import tempfile
-from collections.abc import Mapping
+import time
+from collections.abc import Collection, Mapping
 from pathlib import Path
 
 AUTH_FILE_NAME = ".auth_token"
@@ -14,10 +15,15 @@ CSRF_COOKIE_NAME = "axiom_csrf"
 AUTH_HEADER = "x-axiom-token"
 CSRF_HEADER = "x-axiom-csrf"
 _MIN_TOKEN_LENGTH = 16
+DEFAULT_SESSION_TTL_SECONDS = 24 * 60 * 60
+BOOTSTRAP_CODE_TTL_SECONDS = 60
 
 
 def _env_auth_value() -> str:
-    return os.getenv("AXIOM_AUTH_TOKEN", "").strip()
+    value = os.getenv("AXIOM_AUTH_TOKEN", "").strip()
+    if value and len(value) < _MIN_TOKEN_LENGTH:
+        raise ValueError(f"AXIOM_AUTH_TOKEN must be at least {_MIN_TOKEN_LENGTH} characters")
+    return value
 
 
 def read_auth_token(root: Path) -> str | None:
@@ -104,23 +110,60 @@ def _hmac_hex(secret: str, message: str) -> str:
     return hmac.new(secret.encode("utf-8"), message.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
-def issue_session_cookies(master: str) -> tuple[str, str]:
-    """Create stateless HMAC-bound (session_cookie, csrf_cookie) values."""
+def issue_session_cookies(
+    master: str, *, ttl_seconds: int = DEFAULT_SESSION_TTL_SECONDS, now: int | None = None
+) -> tuple[str, str]:
+    """Create HMAC-bound, expiring (session_cookie, csrf_cookie) values."""
     session_id = secrets.token_urlsafe(24)
-    session_value = f"{session_id}.{_hmac_hex(master, f'session:{session_id}')}"
+    issued_at = int(time.time()) if now is None else int(now)
+    expires_at = issued_at + max(1, int(ttl_seconds))
+    payload = f"{session_id}.{expires_at}"
+    session_value = f"{payload}.{_hmac_hex(master, f'session:{payload}')}"
     csrf_value = _hmac_hex(master, f"csrf:{session_id}")
     return session_value, csrf_value
 
 
-def verify_session_cookie(master: str, cookie_value: str | None) -> str | None:
-    """Validate the signed session cookie and return its session identifier."""
+def parse_session_expiry(cookie_value: str | None) -> int | None:
+    """Extract the signed expiration epoch timestamp from a session cookie string."""
+    if not cookie_value:
+        return None
+    parts = cookie_value.split(".")
+    if len(parts) != 3:
+        return None
+    try:
+        return int(parts[1])
+    except ValueError:
+        return None
+
+
+def verify_session_cookie(
+    master: str,
+    cookie_value: str | None,
+    *,
+    revoked_sessions: Mapping[str, int] | Collection[str] | None = None,
+    now: int | None = None,
+) -> str | None:
+    """Validate the signed session cookie signature, TTL, and revocation state."""
     if not cookie_value or not master:
         return None
-    session_id, sep, signature = cookie_value.partition(".")
-    if not session_id or sep != "." or not signature:
+    parts = cookie_value.split(".")
+    if len(parts) != 3:
         return None
-    expected = _hmac_hex(master, f"session:{session_id}")
+    session_id, expires_raw, signature = parts
+    if not session_id or not expires_raw or not signature:
+        return None
+    try:
+        expires_at = int(expires_raw)
+    except ValueError:
+        return None
+    payload = f"{session_id}.{expires_at}"
+    expected = _hmac_hex(master, f"session:{payload}")
     if not hmac.compare_digest(signature, expected):
+        return None
+    current_time = int(time.time()) if now is None else int(now)
+    if expires_at <= current_time:
+        return None
+    if revoked_sessions and session_id in revoked_sessions:
         return None
     return session_id
 

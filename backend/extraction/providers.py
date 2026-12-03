@@ -1,5 +1,6 @@
 """Provider boundary: inputs are immutable passage IDs, outputs are untrusted proposals."""
 
+import ipaddress
 import json
 import os
 import re
@@ -13,6 +14,21 @@ from ..core.config import get_config as get_core_config
 from ..core.models import ExtractedEdge, ExtractedNode, Extraction
 from ..core.parsing import normalize
 from ..core.secrets import resolve_model_api_key
+
+
+def _is_loopback_host(hostname: str | None) -> bool:
+    """Return True when the hostname is localhost or a loopback IPv4/IPv6 address."""
+    if not hostname:
+        return False
+    normalized = hostname.strip().lower().rstrip(".")
+    if normalized == "localhost" or normalized.endswith(".localhost"):
+        return True
+    try:
+        addr = ipaddress.ip_address(normalized)
+    except ValueError:
+        return False
+    return addr.is_loopback or bool(getattr(addr, "ipv4_mapped", None) and addr.ipv4_mapped.is_loopback)
+
 
 _CORE_CFG = get_core_config()
 _LLM_CFG = _CORE_CFG.llm
@@ -141,9 +157,10 @@ class CompatibleProvider:
             raise ValueError(
                 "Model endpoint must be an HTTP(S) base URL without embedded credentials or query parameters"
             )
-        if url.scheme != "https" and url.hostname not in {"localhost", "127.0.0.1", "::1"}:
+        is_loopback = _is_loopback_host(url.hostname)
+        if url.scheme != "https" and not is_loopback:
             raise ValueError("Use HTTPS for remote model providers")
-        if url.hostname in {"localhost", "127.0.0.1", "::1"}:
+        if is_loopback:
             try:
                 configured_port = int(os.getenv("AXIOM_PORT", str(_SERVICE_CFG.default_port)))
             except ValueError:

@@ -37,7 +37,12 @@ from backend.workspace.migration import (
     restore_database,
     workspace_counts,
 )
-from scripts.macos.credentials import clear_api_key, migrate_api_key, store_api_key
+from scripts.macos.credentials import (
+    clear_api_key,
+    enforce_private_env_permissions,
+    migrate_api_key,
+    store_api_key,
+)
 from scripts.macos.releases import (
     DEFAULT_PORT,
     KEEP_RELEASES,
@@ -117,6 +122,26 @@ def health(port, *, token: str | None = None):
             return json.load(response)
     except (OSError, ValueError, urllib.error.URLError):
         return None
+
+
+def request_bootstrap_code(port: int, auth_token: str) -> str:
+    """Exchange the workspace master token over HTTP for a single-use UI bootstrap code."""
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/auth/bootstrap",
+            data=b"",
+            headers={AUTH_HEADER: auth_token},
+            method="POST",
+        )
+        with opener.open(request, timeout=2) as response:
+            payload = json.load(response)
+    except (OSError, ValueError, urllib.error.URLError) as exc:
+        raise RuntimeError(f"Failed to mint single-use bootstrap code: {exc}") from exc
+    code = payload.get("code") if isinstance(payload, dict) else None
+    if not isinstance(code, str) or not code:
+        raise RuntimeError("Service did not return a valid bootstrap code")
+    return code
 
 
 def wait_healthy(locations, port, *, previous_pid=None, seconds=35):
@@ -264,6 +289,8 @@ def install(source: Path, locations: Locations, *, port=DEFAULT_PORT, explicit_d
             else:
                 with wait_workspace_lock(origin):
                     report = migrate_workspace(origin, locations.data)
+            locations.data.chmod(0o700)
+            enforce_private_env_permissions(source / ".env")
             if old_config is None:
                 content = (
                     (source / ".env").read_bytes()
@@ -410,6 +437,7 @@ def main(argv=None):
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--takeover-existing", action="store_true")
     parser.add_argument("--with-auth", action="store_true")
+    parser.add_argument("--clean-source-env", action="store_true")
     parser.add_argument("--write-plist", type=Path)
     parser.add_argument("--follow", action="store_true")
     parser.add_argument("--keep-releases", type=int, default=KEEP_RELEASES)
@@ -476,7 +504,8 @@ def main(argv=None):
             payload = service_status(locations)
             if args.command == "start" and args.with_auth:
                 auth_token = load_or_create_auth_token(locations.data)
-                payload["launch_url"] = f"http://127.0.0.1:{port}/#axiom_token={auth_token}"
+                bootstrap_code = request_bootstrap_code(port, auth_token)
+                payload["launch_url"] = f"http://127.0.0.1:{port}/#axiom_token={bootstrap_code}"
             print(json.dumps(payload, indent=2))
         elif args.command in {"stop", "uninstall"}:
             execute(["/bin/launchctl", "disable", locations.target])
@@ -544,7 +573,16 @@ def main(argv=None):
             )
             print(json.dumps(store_api_key(locations, raw_key), indent=2))
         elif args.command == "migrate-api-key":
-            print(json.dumps(migrate_api_key(locations, source=args.source.resolve()), indent=2))
+            print(
+                json.dumps(
+                    migrate_api_key(
+                        locations,
+                        source=args.source.resolve(),
+                        clean_source=args.clean_source_env,
+                    ),
+                    indent=2,
+                )
+            )
         elif args.command == "clear-api-key":
             print(json.dumps(clear_api_key(locations), indent=2))
     except (RuntimeError, OSError, ValueError, subprocess.CalledProcessError) as exc:
