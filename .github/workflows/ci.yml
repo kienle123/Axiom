@@ -59,6 +59,11 @@ jobs:
           npm run test:ui
           npm run test:frontend
 
+      - name: Download and verify example test fixture
+        run: |
+          curl --fail --silent --show-error --location https://arxiv.org/pdf/1508.05949v1 --output examples/hensen-2015.pdf
+          echo "c4acd5fca880cdc64fd3273f6d80e0c7d3055954b4522f1aa89111891f212d06  examples/hensen-2015.pdf" | sha256sum -c -
+
       - name: Run Python test suite
         run: .venv/bin/python -m pytest -q tests
 
