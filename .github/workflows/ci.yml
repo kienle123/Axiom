@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify (Python, Frontend, Security)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install Python dependencies (hash-pinned)
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --disable-pip-version-check --no-deps --require-hashes -r requirements.lock
+          .venv/bin/python -m pip install --disable-pip-version-check --group dev
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Lint and format check (Python)
+        run: |
+          .venv/bin/ruff format --check backend scripts tests
+          .venv/bin/ruff check backend scripts tests
+
+      - name: Lint and format check (Frontend)
+        run: npm run lint:frontend
+
+      - name: Build frontend bundle
+        run: npm run build
+
+      - name: Run frontend test suites
+        run: |
+          npm run test:ui
+          npm run test:frontend
+
+      - name: Run Python test suite
+        run: .venv/bin/python -m pytest -q tests
+
+      - name: Run security verification checks
+        run: npm run security:check

@@ -861,3 +861,106 @@ def test_m4_phase3_launcher_checks_hardened_runtime_and_launchd_log_rotation(tmp
     stdout_log.symlink_to(target)
     assert rotate_launchd_logs(logs_dir, max_bytes=100, backup_count=2) == []
     assert target.read_bytes() == b"keep-me" * 400
+
+
+def test_os1_os2_os3_governance_files_and_hardened_ci():
+    import yaml
+
+    license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
+    assert "MIT License" in license_text
+    assert "Axiom contributors" in license_text
+
+    security_policy = (ROOT / "SECURITY.md").read_text(encoding="utf-8")
+    assert "127.0.0.1" in security_policy
+    assert "security/advisories/new" in security_policy
+    assert "0.0.0.0" in security_policy  # noqa: S104
+
+    readme_text = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "127.0.0.1" in readme_text
+    assert "0.0.0.0" in readme_text  # noqa: S104
+    assert "SECURITY.md" in readme_text
+
+    codeowners = (ROOT / ".github/CODEOWNERS").read_text(encoding="utf-8")
+    for guarded in (
+        "/backend/api/security.py",
+        "/backend/core/auth.py",
+        "/backend/core/secrets.py",
+        "/backend/core/pdf_worker.py",
+        "/backend/workspace/backup_crypto.py",
+        "/scripts/macos/",
+        "/requirements.lock",
+        "/package-lock.json",
+        "/.github/",
+    ):
+        assert guarded in codeowners
+
+    dependabot = yaml.safe_load((ROOT / ".github/dependabot.yml").read_text(encoding="utf-8"))
+    ecosystems = {entry["package-ecosystem"] for entry in dependabot["updates"]}
+    assert {"pip", "npm", "github-actions"}.issubset(ecosystems)
+
+    ci_raw = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    assert "pull_request_target" not in ci_raw
+    ci = yaml.safe_load(ci_raw)
+    assert ci["permissions"] == {"contents": "read"}
+    uses_refs = re.findall(r"uses:\s*([^\s#]+)", ci_raw)
+    assert uses_refs
+    for ref in uses_refs:
+        assert re.fullmatch(r"[^@]+@[0-9a-f]{40}", ref), f"Unpinned Action reference: {ref}"
+    assert "npm run security:check" in ci_raw
+
+
+def test_os5_axenc1_cross_openssl_compatibility(tmp_path, monkeypatch):
+    from backend.workspace import backup_crypto
+
+    plain = tmp_path / "payload.bin"
+    plain.write_bytes(b"Axiom cross-OS test payload 1234567890\n" * 64)
+    key = "cross-os-test-passphrase-2026"
+
+    # Cross-check fallback resolution when OPENSSL_BIN is overridden.
+    assert Path(backup_crypto._resolve_openssl_bin()).is_file()
+
+    homebrew_openssl = Path("/opt/homebrew/bin/openssl")
+    system_openssl = Path("/usr/bin/openssl")
+    if system_openssl.is_file() and homebrew_openssl.is_file():
+        enc_libre = tmp_path / "libre.enc"
+        dec_ossl3 = tmp_path / "ossl3.dec"
+        enc_ossl3 = tmp_path / "ossl3.enc"
+        dec_libre = tmp_path / "libre.dec"
+
+        monkeypatch.setattr(backup_crypto, "OPENSSL_BIN", str(system_openssl))
+        backup_crypto.encrypt_file(plain, enc_libre, key)
+        monkeypatch.setattr(backup_crypto, "OPENSSL_BIN", str(homebrew_openssl))
+        backup_crypto.decrypt_file(enc_libre, dec_ossl3, key)
+        assert dec_ossl3.read_bytes() == plain.read_bytes()
+
+        backup_crypto.encrypt_file(plain, enc_ossl3, key)
+        monkeypatch.setattr(backup_crypto, "OPENSSL_BIN", str(system_openssl))
+        backup_crypto.decrypt_file(enc_ossl3, dec_libre, key)
+        assert dec_libre.read_bytes() == plain.read_bytes()
+
+
+def test_os6_pdf_worker_seatbelt_profile(tmp_path):
+    from backend.core.pdf_worker import build_seatbelt_profile
+
+    target_pdf = tmp_path / "paper.pdf"
+    target_pdf.write_bytes(b"%PDF-1.4\n")
+    profile = build_seatbelt_profile([target_pdf])
+    lines = profile.splitlines()
+
+    assert "(deny network*)" in lines
+    assert '(deny file-write* (subpath "/"))' in lines
+    home_deny_idx = next(i for i, line in enumerate(lines) if line.startswith('(deny file-read* (subpath "'))
+    proj_allow_idx = next(
+        i
+        for i, line in enumerate(lines)
+        if line.startswith("(allow file-read* (subpath ") and str(ROOT) in line
+    )
+    env_deny_idx = next(
+        i for i, line in enumerate(lines) if line.startswith("(deny file-read* (literal ") and ".env" in line
+    )
+    pdf_allow_idx = next(
+        i
+        for i, line in enumerate(lines)
+        if line.startswith("(allow file-read* (literal ") and "paper.pdf" in line
+    )
+    assert home_deny_idx < proj_allow_idx < env_deny_idx < pdf_allow_idx

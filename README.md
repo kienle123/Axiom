@@ -1,5 +1,8 @@
 # Axiom
 
+> [!WARNING]
+> **Single-user, loopback-only application (`127.0.0.1`).** Axiom is designed strictly for local use on your own computer. Never bind it to `0.0.0.0`, expose it over a LAN, or publish it on the public internet. See [SECURITY.md](SECURITY.md) for the full threat model and responsible disclosure policy.
+
 Turn research papers into interactive knowledge graphs. Explore proofs, theorems, claims and definitions, follow their stated dependencies, and connect papers and ideas across projects.
 
 Axiom runs locally on your computer. Offline extraction needs no API key; optional model-assisted extraction is available.
@@ -17,7 +20,7 @@ Axiom runs locally on your computer. Offline extraction needs no API key; option
 Requires Python 3.11+ and Node 20.19+ (or Node 22.12+).
 
 ```sh
-git clone https://github.com/YOUR_ACCOUNT/Axiom.git
+git clone https://github.com/kienle123/Axiom.git
 cd Axiom
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
@@ -41,6 +44,7 @@ Axiom is an early research tool. Extraction proposes structure and dependencies;
 - [Google Drive backups](docs/BACKUPS.md) — save and restore your papers and graphs.
 - [LLM setup and RAG roadmap](docs/LLM_RAG.md).
 - [Architecture](docs/ARCHITECTURE.md) and [evaluation](docs/EVALUATION.md).
+- [Security policy](SECURITY.md) and [MIT license](LICENSE).
 - [Development scripts](scripts/README.md) and [optional example paper](examples/README.md).
 
 For development checks, download the [example fixture](examples/README.md), then run `npm test` and `npm run build`.

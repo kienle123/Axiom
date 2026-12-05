@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import math
+import os
 import resource
 import subprocess
 import sys
@@ -22,6 +24,7 @@ WORKER_FSIZE_LIMIT_BYTES = 64 * 1024 * 1024
 WORKER_NOFILE_LIMIT = 128
 WORKER_AS_LIMIT_BYTES = 2 * 1024 * 1024 * 1024
 WORKER_RSS_LIMIT_BYTES = 1024 * 1024 * 1024
+SANDBOX_EXEC_BIN = "/usr/bin/sandbox-exec"
 
 
 def scrubbed_worker_env() -> dict[str, str]:
@@ -69,15 +72,82 @@ def _apply_resource_limits() -> None:
     _set_limit(resource.RLIMIT_AS, WORKER_AS_LIMIT_BYTES)
 
 
+def _seatbelt_escape(value: str) -> str:
+    return value.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _unique_path_variants(paths: list[Path]) -> list[str]:
+    seen: list[str] = []
+    for raw in paths:
+        for variant in (raw, raw.resolve()):
+            text = str(variant)
+            if text not in seen:
+                seen.append(text)
+    return seen
+
+
+def build_seatbelt_profile(allowed_read_paths: list[Path] | None = None) -> str:
+    """Build a macOS Seatbelt profile denying network access, writes, and unrelated user reads."""
+    home = Path.home()
+    runtime_dirs = [
+        PROJECT_ROOT,
+        Path(sys.prefix),
+        Path(sys.base_prefix),
+        Path(sys.executable).resolve().parent.parent,
+    ]
+    rules = [
+        "(version 1)",
+        "(allow default)",
+        "(deny network*)",
+        '(deny file-write* (subpath "/"))',
+    ]
+    for home_variant in _unique_path_variants([home]):
+        rules.append(f'(deny file-read* (subpath "{_seatbelt_escape(home_variant)}"))')
+    rules.append("(allow file-read-metadata)")
+    for runtime_dir in _unique_path_variants(runtime_dirs):
+        rules.append(f'(allow file-read* (subpath "{_seatbelt_escape(runtime_dir)}"))')
+    for exe_path in _unique_path_variants([Path(sys.executable)]):
+        rules.append(f'(allow file-read* (literal "{_seatbelt_escape(exe_path)}"))')
+    for sensitive_env in _unique_path_variants([PROJECT_ROOT / ".env"]):
+        rules.append(f'(deny file-read* (literal "{_seatbelt_escape(sensitive_env)}"))')
+    for sensitive_data in _unique_path_variants([PROJECT_ROOT / "data"]):
+        rules.append(f'(deny file-read* (subpath "{_seatbelt_escape(sensitive_data)}"))')
+    for target in _unique_path_variants(list(allowed_read_paths or [])):
+        rules.append(f'(allow file-read* (literal "{_seatbelt_escape(target)}"))')
+    return "\n".join(rules)
+
+
+@functools.lru_cache(maxsize=1)
+def _seatbelt_usable() -> bool:
+    if sys.platform != "darwin" or not Path(SANDBOX_EXEC_BIN).is_file():
+        return False
+    if os.getenv("AXIOM_DISABLE_PDF_SEATBELT") == "1":
+        return False
+    try:
+        probe = subprocess.run(  # noqa: S603
+            [SANDBOX_EXEC_BIN, "-p", "(version 1)(allow default)", "/usr/bin/true"],
+            capture_output=True,
+            check=False,
+            timeout=3,
+        )
+        return probe.returncode == 0
+    except OSError:
+        return False
+
+
 def _run_worker(
     args: list[str],
     *,
     stdin_bytes: bytes | None = None,
+    read_paths: list[Path] | None = None,
     timeout: int = WORKER_TIMEOUT_SECONDS,
     rss_limit: int = WORKER_RSS_LIMIT_BYTES,
 ) -> bytes:
+    command = [sys.executable, "-m", "backend.core.pdf_worker", *args]
+    if _seatbelt_usable():
+        command = [SANDBOX_EXEC_BIN, "-p", build_seatbelt_profile(read_paths), *command]
     proc = subprocess.Popen(  # noqa: S603
-        [sys.executable, "-m", "backend.core.pdf_worker", *args],
+        command,
         env=scrubbed_worker_env(),
         cwd=str(PROJECT_ROOT),
         stdin=subprocess.PIPE,
@@ -123,18 +193,21 @@ def _run_worker(
 
 def run_parse_pdf(content: bytes, filename: str) -> dict:
     """Parse PDF bytes inside an isolated worker subprocess."""
-    output = _run_worker(["parse", filename], stdin_bytes=content)
+    output = _run_worker(["parse", filename], stdin_bytes=content, read_paths=None)
     return json.loads(output.decode("utf-8"))
 
 
 def run_render_page(pdf_path: Path, page: int, *, scale: float = 1.5) -> bytes:
     """Render one PDF page to PNG inside an isolated worker subprocess."""
-    return _run_worker(["render", str(pdf_path), str(int(page)), str(float(scale))])
+    return _run_worker(
+        ["render", str(pdf_path), str(int(page)), str(float(scale))],
+        read_paths=[pdf_path],
+    )
 
 
 def run_detect_arxiv_id(pdf_path: Path) -> str | None:
     """Detect an arXiv identifier from the opening pages inside an isolated worker subprocess."""
-    output = _run_worker(["detect-arxiv", str(pdf_path)])
+    output = _run_worker(["detect-arxiv", str(pdf_path)], read_paths=[pdf_path])
     payload = json.loads(output.decode("utf-8"))
     return payload.get("arxiv_id")
 

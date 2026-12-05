@@ -1,0 +1,11 @@
+# Require owner review on security boundaries, packaging, and CI workflows.
+/backend/api/security.py @kienle123
+/backend/core/auth.py @kienle123
+/backend/core/secrets.py @kienle123
+/backend/core/pdf_worker.py @kienle123
+/backend/workspace/backup_crypto.py @kienle123
+/scripts/macos/ @kienle123
+/requirements.lock @kienle123
+/package-lock.json @kienle123
+/.github/ @kienle123
+/SECURITY.md @kienle123

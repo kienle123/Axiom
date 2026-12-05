@@ -38,9 +38,17 @@ def _derive_keys(secret: str, salt: bytes) -> tuple[str, bytes]:
     return enc_pass, mac_key
 
 
+def _resolve_openssl_bin() -> str:
+    if Path(OPENSSL_BIN).is_file():
+        return OPENSSL_BIN
+    found = shutil.which("openssl")
+    if found and Path(found).is_file():
+        return found
+    raise RuntimeError("System OpenSSL binary is unavailable")
+
+
 def _run_openssl(args: list[str], enc_pass: str) -> None:
-    if not Path(OPENSSL_BIN).is_file():
-        raise RuntimeError("System OpenSSL binary is unavailable")
+    openssl_bin = _resolve_openssl_bin()
     r_fd, w_fd = os.pipe()
     try:
         os.write(w_fd, (enc_pass + "\n").encode("ascii"))
@@ -48,7 +56,7 @@ def _run_openssl(args: list[str], enc_pass: str) -> None:
         os.close(w_fd)
     try:
         proc = subprocess.run(  # noqa: S603
-            [OPENSSL_BIN, *args, "-pass", f"fd:{r_fd}"],
+            [openssl_bin, *args, "-pass", f"fd:{r_fd}"],
             pass_fds=(r_fd,),
             capture_output=True,
             check=False,
