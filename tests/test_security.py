@@ -314,15 +314,8 @@ def test_l1_l3_sql_allowlist_and_project_docs_relative_links():
     with pytest.raises(ValueError, match="Disallowed SQL table"):
         validated_table("nodes; DROP TABLE nodes")
 
-    for doc in ("PROJECT/DECISIONS.md", "PROJECT/ISSUES.md"):
+    for doc in ("PROJECT/DECISIONS.md", "PROJECT/ISSUES.md", "SECURITY.md"):
         assert re.search(r"file:///Users/", (ROOT / doc).read_text(encoding="utf-8")) is None
-    assert (
-        re.search(
-            r"file:///Users/[A-Za-z0-9_][A-Za-z0-9._-]*",
-            (ROOT / "PROJECT/SECURITY.md").read_text(encoding="utf-8"),
-        )
-        is None
-    )
 
 
 def test_h1_phase2_session_auth_tokens_cookies_csrf_and_rotation(tmp_path):
