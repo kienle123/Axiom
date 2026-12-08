@@ -41,6 +41,7 @@ Axiom is an early research tool. Extraction proposes structure and dependencies;
 ## Learn more
 
 - [User guide](docs/USER_GUIDE.md) — projects, Zotero, mathematics, review and export.
+- [MCP server guide](docs/MCP.md) — link Axiom to Antigravity, Gemini CLI, Claude, Claude Code, or Codex.
 - [Google Drive backups](docs/BACKUPS.md) — save and restore your papers and graphs.
 - [LLM setup and RAG roadmap](docs/LLM_RAG.md).
 - [Architecture](docs/ARCHITECTURE.md) and [evaluation](docs/EVALUATION.md).
