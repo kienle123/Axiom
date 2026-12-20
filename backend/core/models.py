@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-SCHEMA_VERSION = "1.2"
+SCHEMA_VERSION = "4.0"
 
 
 class StrictModel(BaseModel):
@@ -50,6 +50,19 @@ class Relationship(StrEnum):
 
 
 Assessment = Literal["unknown", "supported", "challenged", "not_established"]
+ExtractionAccuracy = Literal["proposed", "confirmed", "corrected", "rejected"]
+ScientificAssessment = Literal["unassessed", "supported", "questionable", "disputed"]
+PersonalUnderstanding = Literal["unfamiliar", "understood", "revisit"]
+AnchorRole = Literal["statement", "proof", "application"]
+AnchorPrecision = Literal["exact", "paragraph", "caption", "panel", "page"]
+PremiseLogic = Literal["joint_and", "alternative_route"]
+VisualizationModality = Literal[
+    "anatomy", "derivation", "quantitative_plot", "stress_test", "toy_template", "toy_applet"
+]
+VisualizationEpistemic = Literal["exact_paper", "derived_from_graph", "illustrative_toy"]
+VisualizationAuthorSource = Literal["tier0", "mcp", "in_app_llm", "user"]
+VisualizationReviewState = Literal["unreviewed", "verified", "flagged"]
+PaperNoteKind = Literal["paper_card", "node_takeaway", "selection_note"]
 
 
 class Evaluations(StrictModel):
@@ -58,9 +71,65 @@ class Evaluations(StrictModel):
     scientific_validity: Assessment = "unknown"
 
 
+class ReadingReviewAxes(StrictModel):
+    """R1 3-axis reading review view mapped backward-compatibly from Evaluations."""
+
+    extraction_accuracy: ExtractionAccuracy = "proposed"
+    scientific_assessment: ScientificAssessment = "unassessed"
+    personal_understanding: PersonalUnderstanding = "unfamiliar"
+
+
+_ASSESSMENT_TO_R1_SCIENTIFIC: dict[Assessment, ScientificAssessment] = {
+    "unknown": "unassessed",
+    "supported": "supported",
+    "not_established": "questionable",
+    "challenged": "disputed",
+}
+_R1_SCIENTIFIC_TO_ASSESSMENT: dict[ScientificAssessment, Assessment] = {
+    "unassessed": "unknown",
+    "supported": "supported",
+    "questionable": "not_established",
+    "disputed": "challenged",
+}
+
+
+def map_evaluations_to_r1(
+    evaluations: Evaluations,
+    *,
+    review_status: Literal["pending", "accepted", "rejected"] = "pending",
+    corrected: bool = False,
+    personal_understanding: PersonalUnderstanding = "unfamiliar",
+) -> ReadingReviewAxes:
+    """Project legacy Evaluations into independent R1 axes without mutating stored records."""
+    if review_status == "rejected":
+        accuracy: ExtractionAccuracy = "rejected"
+    elif review_status == "accepted":
+        accuracy = "corrected" if corrected else "confirmed"
+    else:
+        accuracy = "proposed"
+    return ReadingReviewAxes(
+        extraction_accuracy=accuracy,
+        scientific_assessment=_ASSESSMENT_TO_R1_SCIENTIFIC[evaluations.scientific_validity],
+        personal_understanding=personal_understanding,
+    )
+
+
+def map_r1_scientific_to_assessment(value: ScientificAssessment) -> Assessment:
+    """Map an R1 scientific assessment choice back to the legacy Assessment enum."""
+    return _R1_SCIENTIFIC_TO_ASSESSMENT[value]
+
+
 class Anchor(StrictModel):
     passage_id: str
     quote: str = Field(min_length=1, max_length=12000)
+    role: AnchorRole | None = None
+    precision: AnchorPrecision | None = None
+
+
+class PremiseGroup(StrictModel):
+    group_id: str = Field(min_length=1, max_length=100)
+    logic: PremiseLogic = "joint_and"
+    label: str = Field(default="", max_length=300)
 
 
 class Knowledge(StrictModel):
@@ -93,6 +162,7 @@ class ExtractedEdge(StrictModel):
     type: Relationship
     rationale: str = Field(min_length=3, max_length=12000)
     anchors: list[Anchor] = Field(min_length=1, max_length=20)
+    premise_group: PremiseGroup | None = None
 
 
 PaperKind = Literal["unknown", "proof", "derivation", "experimental", "mixed"]
@@ -182,9 +252,44 @@ class EdgeInput(StrictModel):
     target: str
     type: Relationship
     rationale: str = Field(min_length=3, max_length=12000)
+    premise_group: PremiseGroup | None = None
 
 
 class ManualNode(StrictModel):
     document_id: str | None = None
     knowledge: Knowledge
     presentation: NodePresentation | None = None
+
+
+class PaperReadingStatePayload(StrictModel):
+    """Per-paper M1 Resume Investigation state persisted in paper_reading_state."""
+
+    selected_node_id: str | None = Field(default=None, max_length=200)
+    route_id: str | None = Field(default=None, max_length=200)
+    dependency_direction: Literal["upstream", "downstream", "both"] | None = None
+    dependency_path: list[str] = Field(default_factory=list, max_length=100)
+    layout_mode: str | None = Field(default=None, max_length=64)
+    zoom: float | None = Field(default=None, gt=0, le=20)
+    pan_x: float | None = None
+    pan_y: float | None = None
+    expanded_steps: list[str] = Field(default_factory=list, max_length=200)
+    pdf_page: int | None = Field(default=None, ge=1)
+    pdf_scroll_top: float | None = Field(default=None, ge=0)
+    active_visualization_id: str | None = Field(default=None, max_length=200)
+    active_visualization_modality: VisualizationModality | None = None
+    active_question: str = Field(default="", max_length=4000)
+
+
+class PaperNotePayload(StrictModel):
+    """M2 personal memory card, per-node takeaway, or selection note payload."""
+
+    in_own_words: str = Field(default="", max_length=12000)
+    clever_step: str = Field(default="", max_length=12000)
+    must_be_true: str = Field(default="", max_length=12000)
+    remains_unconvincing: str = Field(default="", max_length=12000)
+    why_read: str = Field(default="", max_length=12000)
+    how_to_use: str = Field(default="", max_length=12000)
+    takeaway: str = Field(default="", max_length=12000)
+    quote: str | None = Field(default=None, max_length=12000)
+    page: int | None = Field(default=None, ge=1)
+    passage_id: str | None = Field(default=None, max_length=200)

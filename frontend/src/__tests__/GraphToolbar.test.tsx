@@ -58,21 +58,29 @@ describe('GraphToolbar', () => {
     );
 
     expect(screen.getByText('4')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Graph$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Read$/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Gaps$/i })).not.toBeInTheDocument();
+
     await user.selectOptions(screen.getByLabelText('Switch active paper'), 'p2');
     expect(onSelectPaper).toHaveBeenCalledWith(papers[1]);
 
     await user.click(screen.getByRole('button', { name: /Review/i }));
     expect(onSwitchView).toHaveBeenCalledWith('review');
 
+    await user.click(screen.getByRole('button', { name: 'Read' }));
+    expect(onSwitchView).toHaveBeenCalledWith('reader');
+
     await user.click(screen.getByRole('button', { name: 'Quick jump' }));
     expect(onOpenPalette).toHaveBeenCalledTimes(1);
   });
 
-  it('handles breadcrumb selection, quick filter chips, and split PDF toggle', async () => {
+  it('handles breadcrumb selection, quick filter chips, Gaps, and split PDF toggle', async () => {
     const user = userEvent.setup();
     const onSelectCrumb = vi.fn();
     const onChipSelect = vi.fn();
     const onToggleSplitPdf = vi.fn();
+    const onToggleGaps = vi.fn();
 
     const trail = [
       { id: null, label: 'Paper overview' },
@@ -95,11 +103,13 @@ describe('GraphToolbar', () => {
         status="all"
         showProvenance={false}
         splitPdf={false}
+        gapsOpen={false}
         onQueryChange={() => {}}
         onKindChange={() => {}}
         onChipSelect={onChipSelect}
         onShowProvenanceChange={() => {}}
         onToggleSplitPdf={onToggleSplitPdf}
+        onToggleGaps={onToggleGaps}
       />,
     );
 
@@ -108,6 +118,9 @@ describe('GraphToolbar', () => {
 
     await user.click(screen.getByRole('button', { name: 'Unreviewed' }));
     expect(onChipSelect).toHaveBeenCalledWith('pending');
+
+    await user.click(screen.getByRole('button', { name: /^Gaps$/i }));
+    expect(onToggleGaps).toHaveBeenCalledTimes(1);
 
     await user.click(screen.getByRole('button', { name: /Split PDF/i }));
     expect(onToggleSplitPdf).toHaveBeenCalledTimes(1);

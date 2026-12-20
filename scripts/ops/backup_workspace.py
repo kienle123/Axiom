@@ -45,7 +45,11 @@ def _extract_zip_verified(archive: Path, target: Path):
                 relative = PurePosixPath(name)
                 if relative.is_absolute() or ".." in relative.parts or "\\" in name:
                     raise ValueError("Unsafe archive entry.")
-                if name != "knowledge.sqlite" and relative.parts[0] not in {"documents", "math-sources"}:
+                if name != "knowledge.sqlite" and relative.parts[0] not in {
+                    "documents",
+                    "math-sources",
+                    "visualizations",
+                }:
                     raise ValueError("Unexpected backup asset.")
                 path = stage / name
                 path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)

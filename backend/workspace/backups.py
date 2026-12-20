@@ -31,6 +31,11 @@ from .backup_crypto import (
     resolve_backup_key,
 )
 from .migration import backup_database, file_hash, inspect_workspace, readonly_database
+from .visualization_files import (
+    copy_visualization_files,
+    expected_visualization_files,
+    verify_visualization_files,
+)
 
 FORMAT = "axiom-workspace-backup"
 
@@ -128,7 +133,11 @@ def _verify_zip_archive(path: Path):
             relative = PurePosixPath(name)
             if relative.is_absolute() or ".." in relative.parts or "\\" in name:
                 raise ValueError("Unsafe archive entry.")
-            if name != "knowledge.sqlite" and relative.parts[0] not in {"documents", "math-sources"}:
+            if name != "knowledge.sqlite" and relative.parts[0] not in {
+                "documents",
+                "math-sources",
+                "visualizations",
+            }:
                 raise ValueError("Unexpected backup asset.")
             digest = hashlib.sha256()
             size = 0
@@ -167,6 +176,7 @@ def build_archive(workspace, destination):
             copied_db.execute("PRAGMA journal_mode=DELETE")
         with readonly_database(stage / "knowledge.sqlite") as db:
             documents = dict(db.execute("SELECT id,sha256 FROM documents"))
+            expected_visualizations = expected_visualization_files(db)
             database_schema = db.execute("PRAGMA user_version").fetchone()[0]
         (stage / "documents").mkdir(mode=0o700)
         for doc_id, expected in documents.items():
@@ -188,6 +198,10 @@ def build_archive(workspace, destination):
                 raise ValueError("Source mathematics changed during backup. Retry when imports finish.")
         if source_files(workspace, documents) != sources:
             raise ValueError("Source mathematics changed during backup. Retry when imports finish.")
+        if expected_visualizations:
+            copied_visualizations = copy_visualization_files(workspace, stage, expected_visualizations)
+            if verify_visualization_files(workspace, expected_visualizations) != copied_visualizations:
+                raise ValueError("Visualizations changed during backup. Retry when saves finish.")
         check_source_pointers(stage, documents)
         counts = inspect_workspace(stage)
         files = {

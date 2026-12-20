@@ -44,6 +44,7 @@ import { CitationContext, CitationViewer } from './Citations';
 import WorkspaceSidebar from './components/WorkspaceSidebar';
 import { ContextStrip, PaperTopBar } from './components/GraphToolbar';
 import LibraryView from './components/LibraryView';
+import PaperBrief from './components/PaperBrief';
 import ReviewInbox from './components/ReviewInbox';
 import ExtractModal, { type PaperStructureKind } from './components/ExtractModal';
 import {
@@ -63,8 +64,13 @@ import {
   type Knowledge,
   type NodePresentation,
   type Paper,
+  type PaperNotePayload,
+  type PaperNotesResponse,
+  type PaperReadingState,
+  type PaperReadingStateResponse,
   type Passage,
   type Project,
+  type ReadingReviewAxes,
   type SemanticReport,
   type SupportProposalResponse,
 } from './types';
@@ -78,6 +84,9 @@ export default function App() {
     }
   });
   const [outlineOpen, setOutlineOpen] = useState(true);
+  const [outlineAutoHidden, setOutlineAutoHidden] = useState(false);
+  const [briefOpen, setBriefOpen] = useState(true);
+  const [gapsOpen, setGapsOpen] = useState(false);
   const [splitPdf, setSplitPdf] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [trail, setTrail] = useState<BreadcrumbItem[]>(ROOT_TRAIL);
@@ -112,6 +121,17 @@ export default function App() {
     report: SemanticReport | null;
   } | null>(null);
   const [supportLoading, setSupportLoading] = useState(false);
+  const [readingState, setReadingState] = useState<PaperReadingStateResponse | null>(null);
+  const [paperNotes, setPaperNotes] = useState<PaperNotesResponse | null>(null);
+  const [paperCardSaving, setPaperCardSaving] = useState(false);
+  const [activeQuestion, setActiveQuestion] = useState('');
+  const [resumeDismissedPaperId, setResumeDismissedPaperId] = useState<string | null>(null);
+  const hasUserNavigatedPaperRef = useRef(false);
+  const readingSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestReadingRef = useRef<{
+    paperId: string | null;
+    state: PaperReadingState;
+  }>({ paperId: null, state: { active_question: '' } });
   const [edgeDraft, setEdgeDraft] = useState({ source: '', target: '' });
   const [editedEdge, setEditedEdge] = useState<GraphEdge | null>(null);
   const [newName, setNewName] = useState('');
@@ -128,6 +148,8 @@ export default function App() {
     setReaderPage(1);
     setNavigation([]);
     setTrail(ROOT_TRAIL);
+    setGapsOpen(false);
+    setOutlineAutoHidden(false);
   }, []);
 
   const handlePaperRemoved = useCallback(() => {
@@ -205,13 +227,102 @@ export default function App() {
 
   const selected = paperNodes.find((n) => n.id === selectedId) ?? null;
 
+  useEffect(() => {
+    hasUserNavigatedPaperRef.current = false;
+    if (readingSaveTimerRef.current) {
+      clearTimeout(readingSaveTimerRef.current);
+      readingSaveTimerRef.current = null;
+    }
+    setReadingState(null);
+    setPaperNotes(null);
+    setActiveQuestion('');
+    setResumeDismissedPaperId(null);
+    if (!paper?.id) return;
+    let live = true;
+    const currentPaperId = paper.id;
+    api<PaperReadingStateResponse>(`/documents/${currentPaperId}/reading-state`)
+      .then((res) => {
+        if (!live) return;
+        setReadingState(res);
+        if (res.has_saved_state && res.state.active_question) {
+          setActiveQuestion(res.state.active_question);
+        }
+      })
+      .catch(() => {
+        if (live) setReadingState(null);
+      });
+    api<PaperNotesResponse>(`/documents/${currentPaperId}/notes`)
+      .then((res) => {
+        if (live) setPaperNotes(res);
+      })
+      .catch(() => {
+        if (live) setPaperNotes(null);
+      });
+    return () => {
+      live = false;
+      if (readingSaveTimerRef.current) {
+        clearTimeout(readingSaveTimerRef.current);
+        readingSaveTimerRef.current = null;
+      }
+    };
+  }, [paper?.id]);
+
+  useEffect(() => {
+    latestReadingRef.current = {
+      paperId: paper?.id ?? null,
+      state: {
+        selected_node_id: selectedId,
+        route_id: splitPdf ? 'split' : view === 'reader' ? 'reader' : 'graph',
+        dependency_direction:
+          graphMode === 'prerequisites'
+            ? 'upstream'
+            : graphMode === 'consequences'
+              ? 'downstream'
+              : graphMode === 'neighborhood'
+                ? 'both'
+                : null,
+        dependency_path: traceRoot ? [traceRoot] : [],
+        layout_mode: graphMode,
+        expanded_steps: [],
+        pdf_page: readerPage >= 1 ? readerPage : 1,
+        active_question: activeQuestion,
+      },
+    };
+  }, [paper?.id, selectedId, splitPdf, view, graphMode, traceRoot, readerPage, activeQuestion]);
+
+  const scheduleReadingSave = useCallback((override?: Partial<PaperReadingState>) => {
+    hasUserNavigatedPaperRef.current = true;
+    const targetPaperId = latestReadingRef.current.paperId;
+    if (!targetPaperId) return;
+    setResumeDismissedPaperId(targetPaperId);
+    if (readingSaveTimerRef.current) clearTimeout(readingSaveTimerRef.current);
+    readingSaveTimerRef.current = setTimeout(() => {
+      const current = latestReadingRef.current;
+      if (!current.paperId || current.paperId !== targetPaperId) return;
+      const merged: PaperReadingState = { ...current.state, ...override };
+      void api<PaperReadingStateResponse>(`/documents/${targetPaperId}/reading-state`, {
+        method: 'PUT',
+        body: JSON.stringify({ state: merged }),
+      })
+        .then((saved) => {
+          setReadingState((prev) => (prev && prev.document_id !== targetPaperId ? prev : saved));
+        })
+        .catch(() => {
+          // Best-effort reading position persistence.
+        });
+    }, 500);
+  }, []);
+
   const activeSemantic = activeRun?.config.semantic;
   useEffect(() => {
     if (!paper || activeSemantic?.status === 'complete') {
       setSupportLoading(false);
       return;
     }
-    const needsSupport = view === 'analysis' || Boolean(selected && selected.type !== 'source');
+    const needsSupport =
+      (view === 'graph' && gapsOpen) ||
+      view === 'analysis' ||
+      Boolean(selected && selected.type !== 'source');
     if (!needsSupport || supportCache?.paperId === paper.id) return;
     let live = true;
     setSupportLoading(true);
@@ -228,7 +339,7 @@ export default function App() {
     return () => {
       live = false;
     };
-  }, [paper, view, selected, activeSemantic, supportCache]);
+  }, [paper, view, gapsOpen, selected, activeSemantic, supportCache]);
 
   const effectiveSupportReport =
     activeSemantic?.status === 'complete'
@@ -350,6 +461,7 @@ export default function App() {
       setKind('all');
       setStatus('all');
     }
+    scheduleReadingSave({ selected_node_id: node.id });
   }
 
   function outlineSelect(node: GraphNode) {
@@ -363,6 +475,12 @@ export default function App() {
     setKind('all');
     setStatus('all');
     if (splitPdf) syncReaderToNode(node);
+    scheduleReadingSave({
+      selected_node_id: node.id,
+      layout_mode: 'neighborhood',
+      dependency_direction: 'both',
+      dependency_path: [node.id],
+    });
   }
 
   function graphOverview(nextMode: 'overview' | 'all' = 'overview') {
@@ -375,6 +493,11 @@ export default function App() {
     setStatus('all');
     setShowAll(false);
     if (nextMode === 'overview') setTrail(ROOT_TRAIL);
+    scheduleReadingSave({
+      route_id: splitPdf ? 'split' : 'graph',
+      layout_mode: nextMode,
+      dependency_path: [],
+    });
   }
 
   function trace(direction: 'prerequisites' | 'consequences' | 'neighborhood') {
@@ -386,6 +509,13 @@ export default function App() {
     setQuery('');
     setKind('all');
     setStatus('all');
+    scheduleReadingSave({
+      selected_node_id: selected.id,
+      layout_mode: direction,
+      dependency_direction:
+        direction === 'prerequisites' ? 'upstream' : direction === 'consequences' ? 'downstream' : 'both',
+      dependency_path: [selected.id],
+    });
   }
 
   function openSource(id: string) {
@@ -402,11 +532,23 @@ export default function App() {
       setTrail((prev) => updateTrail(prev, { id: matched.id, label: nodeName(matched, paperGraph) }));
     }
     if (view === 'graph') {
-      if (typeof window !== 'undefined' && window.innerWidth <= 1280) setOutlineOpen(false);
+      if (typeof window !== 'undefined' && window.innerWidth <= 1360) {
+        if (outlineOpen) {
+          setOutlineOpen(false);
+          setOutlineAutoHidden(true);
+        }
+        if (!sidebarCollapsed) setSidebarCollapsed(true);
+      }
+      setGapsOpen(false);
       setSplitPdf(true);
     } else {
       setView('reader');
     }
+    scheduleReadingSave({
+      selected_node_id: matched?.id ?? null,
+      pdf_page: p?.page ?? readerPage,
+      route_id: view === 'graph' ? 'split' : 'reader',
+    });
   }
 
   function handleSplitPassage(passage: Passage) {
@@ -427,12 +569,161 @@ export default function App() {
     setSplitPdf((prev) => {
       const next = !prev;
       if (next) {
-        if (typeof window !== 'undefined' && window.innerWidth <= 1280) setOutlineOpen(false);
+        if (typeof window !== 'undefined' && window.innerWidth <= 1360) {
+          if (outlineOpen) {
+            setOutlineOpen(false);
+            setOutlineAutoHidden(true);
+          }
+          if (!sidebarCollapsed) setSidebarCollapsed(true);
+        }
         if (selected) syncReaderToNode(selected);
+        setGapsOpen(false);
         if (view !== 'graph') setView('graph');
+      } else if (outlineAutoHidden) {
+        setOutlineOpen(true);
+        setOutlineAutoHidden(false);
       }
+      scheduleReadingSave({ route_id: next ? 'split' : 'graph' });
       return next;
     });
+  }
+
+  function resumeInvestigation() {
+    if (!paper || !readingState?.has_saved_state) return;
+    const saved = readingState.state;
+    setResumeDismissedPaperId(paper.id);
+    setGapsOpen(false);
+    if (saved.pdf_page && saved.pdf_page >= 1) {
+      setReaderPage(Math.min(saved.pdf_page, paper.pages));
+    }
+    if (saved.active_question) {
+      setActiveQuestion(saved.active_question);
+    }
+    const validModes: GraphMode[] = ['overview', 'all', 'prerequisites', 'consequences', 'neighborhood'];
+    const targetMode =
+      saved.layout_mode && validModes.includes(saved.layout_mode as GraphMode)
+        ? (saved.layout_mode as GraphMode)
+        : 'overview';
+    if (saved.route_id === 'reader') {
+      setSplitPdf(false);
+      setView('reader');
+    } else if (saved.route_id === 'split') {
+      setView('graph');
+      setSplitPdf(true);
+    } else {
+      setSplitPdf(false);
+      setView('graph');
+    }
+    if (saved.selected_node_id) {
+      const target = paperNodes.find((n) => n.id === saved.selected_node_id);
+      if (target) {
+        setSelectedId(target.id);
+        setGraphMode(targetMode);
+        setTraceRoot(
+          saved.dependency_path?.[0] && paperNodes.some((n) => n.id === saved.dependency_path?.[0])
+            ? saved.dependency_path[0]
+            : targetMode !== 'overview' && targetMode !== 'all'
+              ? target.id
+              : null,
+        );
+        setTrail(updateTrail(ROOT_TRAIL, { id: target.id, label: nodeName(target, paperGraph) }));
+        if (saved.route_id === 'split' || saved.route_id === 'reader') {
+          syncReaderToNode(target);
+        }
+        setNotice(`Resumed investigation at ${nodeName(target, paperGraph)}.`);
+      } else {
+        setSelectedId(null);
+        setGraphMode('overview');
+        setTraceRoot(null);
+        if (saved.pdf_page) {
+          setReaderPage(Math.min(saved.pdf_page, paper.pages));
+          setView('reader');
+        }
+        setNotice(
+          'Your previously selected item is no longer present after re-extraction. Restored your last PDF page; personal notes were preserved.',
+        );
+      }
+    } else {
+      setSelectedId(null);
+      setGraphMode(targetMode);
+      setTraceRoot(null);
+      setNotice(`Resumed reading at p. ${saved.pdf_page ?? 1}.`);
+    }
+  }
+
+  async function savePaperCard(payload: PaperNotePayload) {
+    if (!paper) return;
+    setPaperCardSaving(true);
+    try {
+      const saved = await api<{
+        id: string;
+        document_id: string;
+        entity_id: string | null;
+        kind: 'paper_card';
+        payload: PaperNotePayload;
+        version: number;
+        created_at: string;
+        updated_at: string;
+      }>(`/documents/${paper.id}/notes/paper-card`, {
+        method: 'PUT',
+        body: JSON.stringify({ payload }),
+      });
+      setPaperNotes((prev) => ({
+        document_id: paper.id,
+        paper_card: saved,
+        node_takeaways: prev?.node_takeaways ?? {},
+        selection_notes: prev?.selection_notes ?? [],
+      }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPaperCardSaving(false);
+    }
+  }
+
+  async function saveNodeTakeaway(text: string) {
+    if (!paper || !selected) return;
+    try {
+      const saved = await api<{
+        id: string;
+        document_id: string;
+        entity_id: string | null;
+        kind: 'node_takeaway';
+        payload: PaperNotePayload;
+        version: number;
+        created_at: string;
+        updated_at: string;
+      }>(`/documents/${paper.id}/notes/nodes/${selected.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ payload: { takeaway: text } }),
+      });
+      setPaperNotes((prev) => ({
+        document_id: paper.id,
+        paper_card: prev?.paper_card ?? null,
+        node_takeaways: {
+          ...(prev?.node_takeaways ?? {}),
+          [selected.id]: saved,
+        },
+        selection_notes: prev?.selection_notes ?? [],
+      }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function updateReadingReview(patch: Partial<ReadingReviewAxes>) {
+    if (!selected || selected.type === 'source') return;
+    await perform(
+      'Saving reading review',
+      async () => {
+        await api(`/nodes/${selected.id}/reading-review`, {
+          method: 'PATCH',
+          body: JSON.stringify(patch),
+        });
+        await refreshPaperGraph(selected.document_id ?? paper?.id ?? null);
+      },
+      true,
+    );
   }
 
   function back() {
@@ -580,16 +871,18 @@ export default function App() {
           use_semantic_retrieval: mode === 'offline' && useSemantic,
         }),
       });
-      const { g } = await reload();
+      await reload();
       await refreshRuns(paper.id);
       setSupportCache(null);
       setModal(null);
-      setView('review');
+      setView('graph');
       setGraphMode('overview');
       setTraceRoot(null);
       setNavigation([]);
       setTrail(ROOT_TRAIL);
-      setSelectedId(g.nodes.find((n) => n.run_id === result.id && n.candidate)?.id ?? null);
+      setSelectedId(null);
+      setBriefOpen(true);
+      setGapsOpen(false);
       const tex = result.source_tex;
       const sourceNote = tex?.error
         ? ' ' + tex.error
@@ -817,6 +1110,7 @@ export default function App() {
     openNewNodeModal,
     openNewEdgeModal,
     openExtractModal,
+    resumeInvestigation,
   });
   actionsRef.current = {
     graphOverview,
@@ -826,10 +1120,42 @@ export default function App() {
     openNewNodeModal,
     openNewEdgeModal,
     openExtractModal,
+    resumeInvestigation,
   };
+
+  const resumeAvailable = Boolean(
+    paper &&
+    readingState?.has_saved_state &&
+    readingState.document_id === paper.id &&
+    resumeDismissedPaperId !== paper.id,
+  );
+
+  const resumeSummary = useMemo(() => {
+    if (!readingState?.has_saved_state) return '';
+    const saved = readingState.state;
+    const parts: string[] = [];
+    if (saved.selected_node_id) {
+      const target = paperNodes.find((n) => n.id === saved.selected_node_id);
+      parts.push(target ? nodeName(target, paperGraph) : 'Removed item (page preserved)');
+    }
+    if (saved.pdf_page) parts.push(`p. ${saved.pdf_page}`);
+    if (saved.route_id === 'split') parts.push('Split PDF');
+    else if (saved.route_id === 'reader') parts.push('Read');
+    return parts.join(' · ');
+  }, [readingState, paperNodes, paperGraph]);
 
   const paletteCommands = useMemo<PaletteCommand[]>(() => {
     const cmds: PaletteCommand[] = [
+      ...(resumeAvailable
+        ? [
+            {
+              id: 'resume',
+              label: 'Resume investigation',
+              group: 'Workspace',
+              run: () => actionsRef.current.resumeInvestigation(),
+            },
+          ]
+        : []),
       {
         id: 'overview',
         label: 'Show Paper overview',
@@ -871,6 +1197,24 @@ export default function App() {
         label: outlineOpen ? 'Hide paper outline' : 'Show paper outline',
         group: 'Workspace',
         run: () => setOutlineOpen((v) => !v),
+      },
+      {
+        id: 'brief',
+        label: 'Show Paper Brief',
+        group: 'Workspace',
+        run: () => {
+          setSelectedId(null);
+          setBriefOpen(true);
+        },
+      },
+      {
+        id: 'gaps',
+        label: gapsOpen ? 'Close Gaps overlay' : 'Inspect Gaps & scattered support',
+        group: 'Graph view',
+        run: () => {
+          setView('graph');
+          setGapsOpen((v) => !v);
+        },
       },
       {
         id: 'pending',
@@ -916,9 +1260,20 @@ export default function App() {
       });
     }
     return cmds;
-  }, [splitPdf, sidebarCollapsed, outlineOpen, canAddLink]);
+  }, [splitPdf, sidebarCollapsed, outlineOpen, gapsOpen, canAddLink, resumeAvailable]);
 
-  const showSplitPane = view === 'graph' && splitPdf && !!paper;
+  const showSplitPane = view === 'graph' && splitPdf && !!paper && !gapsOpen;
+  const showPaperBrief = Boolean(
+    paper &&
+    !selected &&
+    briefOpen &&
+    !gapsOpen &&
+    view !== 'library' &&
+    view !== 'overview' &&
+    view !== 'review' &&
+    !(view === 'reader' && sourceAnchor),
+  );
+  const hasActiveFilter = Boolean(query.trim() || kind !== 'all' || status !== 'all');
 
   return (
     <CitationContext.Provider
@@ -982,8 +1337,13 @@ export default function App() {
               onSelectPaper={choosePaper}
               onSwitchView={(next) => {
                 if (view !== next) rememberNavigation();
+                setGapsOpen(false);
                 setView(next);
-                if (next === 'analysis') setSelectedId(null);
+                if (next === 'graph' || next === 'reader') {
+                  scheduleReadingSave({
+                    route_id: next === 'reader' ? 'reader' : splitPdf ? 'split' : 'graph',
+                  });
+                }
               }}
               onOpenPalette={() => setPaletteOpen(true)}
               onOpenCitations={() => setCitationSelection(null)}
@@ -1212,20 +1572,19 @@ export default function App() {
                         <div>
                           {(
                             [
-                              { key: 'graph', icon: Network, label: 'Knowledge graph' },
-                              { key: 'reader', icon: BookOpen, label: 'Source reader' },
-                              { key: 'review', icon: CheckCircle2, label: 'Review inbox' },
-                              { key: 'analysis', icon: Search, label: 'Analysis & gaps' },
+                              { key: 'graph', icon: Network, label: 'Graph' },
+                              { key: 'reader', icon: BookOpen, label: 'Read' },
+                              { key: 'review', icon: CheckCircle2, label: 'Review' },
                             ] as const
                           ).map((t) => (
                             <button
                               key={t.key}
                               className={view === t.key ? 'active' : ''}
-                              disabled={(t.key === 'reader' || t.key === 'analysis') && !paper}
+                              disabled={t.key === 'reader' && !paper}
                               onClick={() => {
                                 if (view !== t.key) rememberNavigation();
+                                setGapsOpen(false);
                                 setView(t.key);
-                                if (t.key === 'analysis') setSelectedId(null);
                               }}
                             >
                               <t.icon size={15} />
@@ -1273,6 +1632,9 @@ export default function App() {
                       status={status}
                       showProvenance={showProvenance}
                       splitPdf={splitPdf}
+                      gapsOpen={gapsOpen}
+                      briefOpen={showPaperBrief}
+                      resumeAvailable={resumeAvailable}
                       onQueryChange={(value) => {
                         setQuery(value);
                         if (value) setGraphMode('all');
@@ -1301,12 +1663,31 @@ export default function App() {
                       }}
                       onShowProvenanceChange={setShowProvenance}
                       onToggleSplitPdf={toggleSplitPdf}
+                      onToggleGaps={() => {
+                        setGapsOpen((v) => !v);
+                        if (view !== 'graph') setView('graph');
+                      }}
+                      onToggleBrief={() => {
+                        if (selected) {
+                          setSelectedId(null);
+                          setBriefOpen(true);
+                        } else {
+                          setBriefOpen((v) => !v);
+                        }
+                      }}
+                      onBackToGraph={() => {
+                        rememberNavigation();
+                        setView('graph');
+                        scheduleReadingSave({ route_id: splitPdf ? 'split' : 'graph' });
+                      }}
+                      onResumeInvestigation={resumeInvestigation}
                     />
                   )}
 
                   <div
                     className={`workspace-body ${
                       (selected && view !== 'library' && view !== 'analysis') ||
+                      showPaperBrief ||
                       (view === 'reader' && sourceAnchor)
                         ? 'with-inspector'
                         : ''
@@ -1353,6 +1734,53 @@ export default function App() {
                             setModal('membership');
                           }}
                         />
+                      ) : view === 'reader' && paper ? (
+                        <SourceReader
+                          paper={paper}
+                          passages={passages}
+                          anchor={sourceAnchor}
+                          page={readerPage}
+                          onPage={(page) => {
+                            setReaderPage(page);
+                            setSourceAnchor(null);
+                            scheduleReadingSave({ pdf_page: page, route_id: 'reader' });
+                          }}
+                          onPassage={(passage) => openSource(passage.id)}
+                        />
+                      ) : paper && !paperNodes.length && view === 'graph' ? (
+                        <div className="empty-workspace">
+                          <span className="eyebrow">FIRST READ · UNEXTRACTED PAPER</span>
+                          <h2>{paper.title}</h2>
+                          <p>
+                            Read the PDF directly right now, or run <strong>Extract knowledge</strong> to
+                            propose statements, assumptions, and dependency links for inspection in the graph.
+                            Nothing is marked verified automatically.
+                          </p>
+                          <div>
+                            <button
+                              type="button"
+                              className="button primary"
+                              onClick={openExtractModal}
+                              disabled={!!busy}
+                            >
+                              <Sparkles size={15} />
+                              Extract knowledge
+                            </button>
+                            <button
+                              type="button"
+                              className="button"
+                              onClick={() => setView('reader')}
+                              disabled={!!busy}
+                            >
+                              <BookOpen size={15} />
+                              Read PDF
+                            </button>
+                          </div>
+                          <span className="empty-footnote">
+                            <ShieldCheck size={13} />
+                            Local storage · Explicit review · Preserved provenance
+                          </span>
+                        </div>
                       ) : !paperNodes.length ? (
                         <div className="empty-workspace">
                           <div className="empty-graph-art">
@@ -1395,31 +1823,36 @@ export default function App() {
                             Local storage · Explicit review · Preserved provenance
                           </span>
                         </div>
-                      ) : view === 'analysis' && paper ? (
-                        <OfflineAnalysis
-                          onChanged={reload}
-                          key={paper.id}
-                          documentId={paper.id}
-                          onSource={openSource}
-                          onProposeLink={proposeLinkFromPassages}
-                          onProposeTopLinks={() => void proposeTopSupportLinks()}
-                          proposing={!!busy}
-                          semantic={activeRun?.config.semantic}
-                          supportReport={effectiveSupportReport}
-                          supportLoading={supportLoading}
-                        />
-                      ) : view === 'reader' && paper ? (
-                        <SourceReader
-                          paper={paper}
-                          passages={passages}
-                          anchor={sourceAnchor}
-                          page={readerPage}
-                          onPage={(page) => {
-                            setReaderPage(page);
-                            setSourceAnchor(null);
-                          }}
-                          onPassage={(passage) => openSource(passage.id)}
-                        />
+                      ) : ((gapsOpen && view === 'graph') || view === 'analysis') && paper ? (
+                        <div className="gaps-overlay-wrap">
+                          <div className="gaps-overlay-bar">
+                            <span>
+                              <strong>Scattered support &amp; gaps</strong> · Provisional candidates only
+                            </span>
+                            <button
+                              type="button"
+                              className="button"
+                              onClick={() => {
+                                setGapsOpen(false);
+                                if (view === 'analysis') setView('graph');
+                              }}
+                            >
+                              Back to Graph
+                            </button>
+                          </div>
+                          <OfflineAnalysis
+                            onChanged={reload}
+                            key={paper.id}
+                            documentId={paper.id}
+                            onSource={openSource}
+                            onProposeLink={proposeLinkFromPassages}
+                            onProposeTopLinks={() => void proposeTopSupportLinks()}
+                            proposing={!!busy}
+                            semantic={activeRun?.config.semantic}
+                            supportReport={effectiveSupportReport}
+                            supportLoading={supportLoading}
+                          />
+                        </div>
                       ) : view === 'review' ? (
                         <ReviewInbox
                           reviewNodes={reviewNodes}
@@ -1487,17 +1920,23 @@ export default function App() {
                             <div className="no-results">
                               <Search size={26} />
                               <h3>No matching knowledge</h3>
-                              <p>Try another term or clear the filters.</p>
-                              <button
-                                className="button"
-                                onClick={() => {
-                                  setQuery('');
-                                  setKind('all');
-                                  setStatus('all');
-                                }}
-                              >
-                                Clear filters
-                              </button>
+                              <p>
+                                {hasActiveFilter
+                                  ? 'Try another term or clear the filters.'
+                                  : 'Switch graph scope or open Paper Brief to review extracted items.'}
+                              </p>
+                              {hasActiveFilter && (
+                                <button
+                                  className="button"
+                                  onClick={() => {
+                                    setQuery('');
+                                    setKind('all');
+                                    setStatus('all');
+                                  }}
+                                >
+                                  Clear filters
+                                </button>
+                              )}
                             </div>
                           )}
                         </>
@@ -1515,6 +1954,7 @@ export default function App() {
                           onPage={(page) => {
                             setReaderPage(page);
                             setSourceAnchor(null);
+                            scheduleReadingSave({ pdf_page: page, route_id: 'split' });
                           }}
                           onPassage={handleSplitPassage}
                           onClose={() => setSplitPdf(false)}
@@ -1540,6 +1980,15 @@ export default function App() {
                         passages={passages}
                         busy={!!busy}
                         onClose={() => setSelectedId(null)}
+                        onBackToBrief={() => {
+                          setSelectedId(null);
+                          setBriefOpen(true);
+                        }}
+                        onInspectGaps={() => {
+                          setSelectedId(null);
+                          setView('graph');
+                          setGapsOpen(true);
+                        }}
                         onSave={save}
                         onReview={review}
                         onSource={openSource}
@@ -1547,6 +1996,53 @@ export default function App() {
                         supportLoading={supportLoading}
                         onProposeLink={proposeLinkFromPassages}
                         onProposeSupportLinks={(nodeId) => void proposeTopSupportLinks(nodeId)}
+                        nodeTakeaway={paperNotes?.node_takeaways[selected.id]?.payload.takeaway ?? ''}
+                        onSaveNodeTakeaway={saveNodeTakeaway}
+                        onUpdateReadingReview={updateReadingReview}
+                      />
+                    )}
+
+                    {showPaperBrief && paper && (
+                      <PaperBrief
+                        paper={paper}
+                        graph={paperGraph}
+                        passages={passages}
+                        pendingCount={paperPendingCount}
+                        gapsOpen={gapsOpen}
+                        resumeAvailable={resumeAvailable}
+                        resumeSummary={resumeSummary}
+                        onResumeInvestigation={resumeInvestigation}
+                        paperCard={paperNotes?.paper_card?.payload ?? null}
+                        paperCardSaving={paperCardSaving}
+                        paperCardSavedAt={paperNotes?.paper_card?.updated_at ?? null}
+                        onSavePaperCard={savePaperCard}
+                        activeQuestion={activeQuestion}
+                        onActiveQuestionChange={(value) => {
+                          setActiveQuestion(value);
+                          scheduleReadingSave({ active_question: value });
+                        }}
+                        onJumpToPage={(targetPage) => {
+                          setReaderPage(Math.min(targetPage, paper.pages));
+                          setView('reader');
+                          scheduleReadingSave({ pdf_page: targetPage, route_id: 'reader' });
+                        }}
+                        onSelectNode={(n) => {
+                          selectKnowledge(n);
+                          if (view === 'reader') setView('graph');
+                        }}
+                        onOpenReview={() => {
+                          rememberNavigation();
+                          setView('review');
+                        }}
+                        onOpenReader={() => {
+                          rememberNavigation();
+                          setView('reader');
+                        }}
+                        onToggleGaps={() => {
+                          setView('graph');
+                          setGapsOpen((v) => !v);
+                        }}
+                        onClose={() => setBriefOpen(false)}
                       />
                     )}
 

@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-DATABASE_VERSION = 3
+DATABASE_VERSION = 4
 LEGACY_TABLES = ("documents", "passages", "runs", "proposals", "nodes", "edges", "revisions")
 PROJECT_TABLES = (
     "projects",
@@ -16,7 +16,8 @@ PROJECT_TABLES = (
     "citation_indexes",
 )
 GRAPH_TABLES = ("graph_customizations",)
-ALL_TABLES = LEGACY_TABLES + PROJECT_TABLES + GRAPH_TABLES
+V4_TABLES = ("node_visualizations", "paper_reading_state", "paper_notes")
+ALL_TABLES = LEGACY_TABLES + PROJECT_TABLES + GRAPH_TABLES + V4_TABLES
 
 
 def uid():
@@ -121,6 +122,55 @@ CREATE TABLE IF NOT EXISTS graph_customizations (
 CREATE INDEX IF NOT EXISTS graph_customizations_document ON graph_customizations(document_id,archived);
 """
 
+V4_DDL = """
+CREATE TABLE IF NOT EXISTS node_visualizations (
+ id TEXT PRIMARY KEY,
+ entity_id TEXT NOT NULL,
+ document_id TEXT REFERENCES documents(id),
+ modality TEXT NOT NULL CHECK(modality IN
+  ('anatomy','derivation','quantitative_plot','stress_test','toy_template','toy_applet')),
+ tier INTEGER NOT NULL CHECK(tier IN (0,1,2)),
+ epistemic TEXT NOT NULL CHECK(epistemic IN
+  ('exact_paper','derived_from_graph','illustrative_toy')),
+ author_source TEXT NOT NULL CHECK(author_source IN ('tier0','mcp','in_app_llm','user')),
+ model TEXT,
+ title TEXT NOT NULL,
+ spec_json TEXT NOT NULL,
+ html_sha256 TEXT,
+ html_bytes INTEGER,
+ prompt_note TEXT NOT NULL DEFAULT '',
+ source_node_version INTEGER NOT NULL,
+ review_state TEXT NOT NULL DEFAULT 'unreviewed'
+  CHECK(review_state IN ('unreviewed','verified','flagged')),
+ pinned INTEGER NOT NULL DEFAULT 0,
+ archived INTEGER NOT NULL DEFAULT 0,
+ version INTEGER NOT NULL DEFAULT 1,
+ created_at TEXT NOT NULL,
+ updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS paper_reading_state (
+ document_id TEXT PRIMARY KEY REFERENCES documents(id),
+ payload TEXT NOT NULL DEFAULT '{}',
+ version INTEGER NOT NULL DEFAULT 1,
+ updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS paper_notes (
+ id TEXT PRIMARY KEY,
+ document_id TEXT NOT NULL REFERENCES documents(id),
+ entity_id TEXT,
+ kind TEXT NOT NULL CHECK(kind IN ('paper_card','node_takeaway','selection_note')),
+ payload TEXT NOT NULL DEFAULT '{}',
+ archived INTEGER NOT NULL DEFAULT 0,
+ version INTEGER NOT NULL DEFAULT 1,
+ created_at TEXT NOT NULL,
+ updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS paper_notes_paper_card_once
+ ON paper_notes(document_id) WHERE kind='paper_card' AND entity_id IS NULL AND archived=0;
+CREATE UNIQUE INDEX IF NOT EXISTS paper_notes_node_takeaway_once
+ ON paper_notes(document_id,entity_id) WHERE kind='node_takeaway' AND entity_id IS NOT NULL AND archived=0;
+"""
+
 INDEX_DDL = """
 CREATE INDEX IF NOT EXISTS nodes_document ON nodes(document_id);
 CREATE INDEX IF NOT EXISTS edges_source ON edges(source);
@@ -128,6 +178,9 @@ CREATE INDEX IF NOT EXISTS edges_target ON edges(target);
 CREATE INDEX IF NOT EXISTS runs_document_created ON runs(document_id, created_at);
 CREATE INDEX IF NOT EXISTS proposals_document_kind_status ON proposals(document_id, kind, status);
 CREATE INDEX IF NOT EXISTS project_documents_document ON project_documents(document_id);
+CREATE INDEX IF NOT EXISTS node_viz_entity ON node_visualizations(entity_id, archived);
+CREATE INDEX IF NOT EXISTS node_viz_document ON node_visualizations(document_id, archived);
+CREATE INDEX IF NOT EXISTS paper_notes_document ON paper_notes(document_id, archived);
 """
 REQUIRED_INDEXES = frozenset(
     {
@@ -137,6 +190,9 @@ REQUIRED_INDEXES = frozenset(
         "runs_document_created",
         "proposals_document_kind_status",
         "project_documents_document",
+        "node_viz_entity",
+        "node_viz_document",
+        "paper_notes_document",
     }
 )
 ALL_TABLES_SET = frozenset(ALL_TABLES)
@@ -159,7 +215,7 @@ class Store:
         documents_dir.chmod(0o700)
         with self.connect() as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, 1, 2, DATABASE_VERSION):
+            if version not in range(0, DATABASE_VERSION + 1):
                 raise RuntimeError(
                     f"Workspace schema {version} is not supported by this Axiom version; no changes were made"
                 )
@@ -180,6 +236,7 @@ class Store:
                     + DDL
                     + PROJECT_DDL
                     + GRAPH_DDL
+                    + V4_DDL
                     + INDEX_DDL
                     + f"\nPRAGMA user_version={DATABASE_VERSION};\nCOMMIT;"
                 )
@@ -194,6 +251,18 @@ class Store:
         for pdf_file in documents_dir.glob("*.pdf"):
             if not pdf_file.is_symlink() and pdf_file.is_file():
                 pdf_file.chmod(0o600)
+        visualizations_dir = root / "visualizations"
+        if visualizations_dir.is_symlink():
+            raise RuntimeError("Refusing a symlinked visualizations directory")
+        if visualizations_dir.is_dir():
+            visualizations_dir.chmod(0o700)
+            for item in visualizations_dir.rglob("*"):
+                if item.is_symlink():
+                    raise RuntimeError("Refusing symlinks inside the visualizations directory")
+                if item.is_dir():
+                    item.chmod(0o700)
+                elif item.is_file() and item.suffix == ".html":
+                    item.chmod(0o600)
 
     def recover_interrupted_runs(self):
         """Called only by the runner after taking the exclusive workspace lock."""

@@ -73,6 +73,7 @@ describe('Inspector', () => {
     );
 
     expect(screen.getByText('Spectral gap bound')).toBeInTheDocument();
+    expect(screen.getByText('No connection recorded.')).toBeInTheDocument();
     expect(screen.getByText(/Unreviewed · p\. 3/)).toBeInTheDocument();
 
     await user.click(screen.getAllByRole('button', { name: 'View in source' })[0]);
@@ -104,5 +105,105 @@ describe('Inspector', () => {
         expected_graph_version: 1,
       },
     );
+  });
+
+  it('groups parallel links into 1 prerequisite count with Why does this follow disclosure', () => {
+    const premise: GraphNode = {
+      ...sampleNode,
+      id: 'node-exp',
+      type: 'experiment',
+      name: '1.3 km NV Bell setup',
+    };
+    render(
+      <CitationContext.Provider value={{ citations: [], open: () => {} }}>
+        <Inspector
+          node={sampleNode}
+          graph={{
+            nodes: [sampleNode, premise],
+            edges: [
+              {
+                id: 'e-1',
+                source: 'node-1',
+                target: 'node-exp',
+                type: 'measured_by',
+                rationale: 'Direct correlator measurement.',
+              },
+              {
+                id: 'e-2',
+                source: 'node-1',
+                target: 'node-exp',
+                type: 'tested_by',
+                rationale: 'Tests loophole geometry.',
+              },
+            ],
+          }}
+          passages={[samplePassage]}
+          busy={false}
+          onClose={() => {}}
+          onSave={async () => {}}
+          onReview={async () => {}}
+          onSource={() => {}}
+          onSelect={() => {}}
+          onReviewEdge={async () => {}}
+          onEditEdge={() => {}}
+          onDelete={() => {}}
+          onTrace={() => {}}
+        />
+      </CitationContext.Provider>,
+    );
+
+    expect(screen.getAllByText('1 prerequisite · 2 relationships').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('Why does this follow?')).toBeInTheDocument();
+  });
+
+  it('updates independent R1 reading review axes and saves per-result personal takeaway', async () => {
+    const user = userEvent.setup();
+    const onUpdateReadingReview = vi.fn(async () => {});
+    const onSaveNodeTakeaway = vi.fn(async () => {});
+
+    render(
+      <CitationContext.Provider value={{ citations: [], open: () => {} }}>
+        <Inspector
+          node={{
+            ...sampleNode,
+            reading_review: {
+              extraction_accuracy: 'proposed',
+              scientific_assessment: 'unassessed',
+              personal_understanding: 'unfamiliar',
+            },
+          }}
+          graph={{ nodes: [sampleNode], edges: [] }}
+          passages={[samplePassage]}
+          busy={false}
+          onClose={() => {}}
+          onSave={async () => {}}
+          onReview={async () => {}}
+          onSource={() => {}}
+          onSelect={() => {}}
+          onReviewEdge={async () => {}}
+          onEditEdge={() => {}}
+          onDelete={() => {}}
+          onTrace={() => {}}
+          nodeTakeaway="Initial note"
+          onSaveNodeTakeaway={onSaveNodeTakeaway}
+          onUpdateReadingReview={onUpdateReadingReview}
+        />
+      </CitationContext.Provider>,
+    );
+
+    await user.selectOptions(screen.getByLabelText('Extraction accuracy'), 'confirmed');
+    expect(onUpdateReadingReview).toHaveBeenCalledWith({ extraction_accuracy: 'confirmed' });
+
+    await user.selectOptions(screen.getByLabelText('Scientific assessment'), 'disputed');
+    expect(onUpdateReadingReview).toHaveBeenCalledWith({ scientific_assessment: 'disputed' });
+
+    await user.selectOptions(screen.getByLabelText('Personal understanding'), 'understood');
+    expect(onUpdateReadingReview).toHaveBeenCalledWith({ personal_understanding: 'understood' });
+
+    const takeawayBox = screen.getByLabelText('My takeaway for this result');
+    await user.clear(takeawayBox);
+    await user.type(takeawayBox, 'Needs tighter finite-T check');
+    await user.click(screen.getByRole('button', { name: /Save takeaway/i }));
+    expect(onSaveNodeTakeaway).toHaveBeenCalledWith('Needs tighter finite-T check');
   });
 });

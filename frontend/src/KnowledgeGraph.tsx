@@ -224,7 +224,9 @@ export default function KnowledgeGraph({
     () => resolveClusterMode(paperKind, props.graph.nodes),
     [paperKind, props.graph.nodes],
   );
-  const effectiveStyle: GraphViewStyle = stylePref === 'auto' ? autoMode : stylePref;
+  const smallPathDefault: GraphViewStyle =
+    scientific.length > 0 && scientific.length <= 5 ? 'cards' : autoMode;
+  const effectiveStyle: GraphViewStyle = stylePref === 'auto' ? smallPathDefault : stylePref;
   const hasScatteredEdges = props.graph.edges.some((e) => edgeOrigin(e) === 'scattered_support');
   const { dock, busy, graph, contextGraph, selected, onSelect, onSelectEdge } = props;
 
@@ -238,37 +240,39 @@ export default function KnowledgeGraph({
 
   return (
     <div className="paper-graph-canvas">
-      {effectiveStyle === 'flow' || effectiveStyle === 'hub' ? (
-        <ClusterCanvas
-          key={effectiveStyle}
-          graph={graph}
-          contextGraph={contextGraph}
-          selected={selected}
-          mode={effectiveStyle}
-          memory={(memory[effectiveStyle] ??= {})}
-          onSelect={onSelect}
-          onSelectEdge={onSelectEdge}
-        />
-      ) : (
-        <GraphCanvas
-          key={effectiveStyle === 'grid' ? 'grid' : cardsPresentation}
-          {...props}
-          presentation={effectiveStyle === 'grid' ? 'compact' : cardsPresentation}
-          memory={(memory[effectiveStyle === 'grid' ? 'grid' : cardsPresentation] ??= {})}
-        />
-      )}
-      {hasScatteredEdges && (
-        <div className="canvas-edge-legend" aria-label="Edge origin legend">
-          <span>
-            <i className="edge-swatch" />
-            Extract
-          </span>
-          <span>
-            <i className="edge-swatch scattered" />
-            Gaps support
-          </span>
-        </div>
-      )}
+      <div className="paper-graph-stage">
+        {effectiveStyle === 'flow' || effectiveStyle === 'hub' ? (
+          <ClusterCanvas
+            key={effectiveStyle}
+            graph={graph}
+            contextGraph={contextGraph}
+            selected={selected}
+            mode={effectiveStyle}
+            memory={(memory[effectiveStyle] ??= {})}
+            onSelect={onSelect}
+            onSelectEdge={onSelectEdge}
+          />
+        ) : (
+          <GraphCanvas
+            key={effectiveStyle === 'grid' ? 'grid' : cardsPresentation}
+            {...props}
+            presentation={effectiveStyle === 'grid' ? 'compact' : cardsPresentation}
+            memory={(memory[effectiveStyle === 'grid' ? 'grid' : cardsPresentation] ??= {})}
+          />
+        )}
+        {hasScatteredEdges && (
+          <div className="canvas-edge-legend" aria-label="Edge origin legend">
+            <span>
+              <i className="edge-swatch" />
+              Extract
+            </span>
+            <span>
+              <i className="edge-swatch scattered" />
+              Gaps support
+            </span>
+          </div>
+        )}
+      </div>
       {dock && (
         <div className="canvas-dock" role="toolbar" aria-label="Graph canvas controls">
           <div className="dock-group" role="group" aria-label="Graph scope">

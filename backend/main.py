@@ -9,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from .api.documents import register_documents
 from .api.extraction import register_extraction
 from .api.graph import register_graph
+from .api.reading import register_reading
 from .api.security import register_security
 from .core.locations import data_directory
 from .core.store import Store
@@ -44,6 +45,7 @@ def create_app(
     ingest = register_documents(app, store, ROOT)
     register_extraction(app, store)
     register_graph(app, store)
+    register_reading(app, store)
     add_to_project = register_projects(app, store)
     register_zotero(app, store, ingest, add_to_project)
     register_citations(app, store)

@@ -5056,8 +5056,16 @@ h1 {
   padding-top: 24px;
 }
 .paper-graph-canvas {
+  display: flex;
+  flex-direction: column;
   width: 100%;
   height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+.paper-graph-stage {
+  position: relative;
+  flex: 1;
   min-width: 0;
   min-height: 0;
 }
@@ -6194,23 +6202,17 @@ h1 {
 }
 
 .canvas-dock {
-  position: absolute;
-  bottom: 10px;
-  left: 50%;
-  transform: translateX(-50%);
+  position: relative;
+  flex-shrink: 0;
   z-index: 6;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   justify-content: center;
   gap: 4px;
-  padding: 4px 7px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.95);
-  border: 1px solid #d9e2d2;
-  box-shadow: 0 6px 20px rgba(35, 59, 46, 0.1);
-  max-width: calc(100% - 104px);
-  backdrop-filter: blur(6px);
+  padding: 6px 10px;
+  background: #fbfcf9;
+  border-top: 1px solid #d9e2d2;
 }
 .dock-group {
   display: inline-flex;
@@ -6711,4 +6713,382 @@ h1 {
 
 .auth-hint code {
   word-break: break-all;
+}
+
+/* W-01: Paper Brief rail, grouped prerequisite badges, incomplete label warnings, and Gaps overlay */
+.paper-brief-rail .inspector-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.brief-status-strip {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--paper, #f7f8f5);
+  border: 1px solid var(--border, #e5e9e2);
+  font-size: 0.82rem;
+}
+.brief-quick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.brief-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.brief-result-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.brief-result-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border, #e5e9e2);
+  background: #fff;
+  font-size: 0.85rem;
+}
+.brief-result-btn:hover {
+  border-color: var(--green, #315e4e);
+  background: var(--sage, #e9f0e8);
+}
+.brief-result-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.brief-warning-pill,
+.incomplete-label-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border-radius: 7px;
+  border: 1px solid #d9b26f;
+  background: #fdf6e9;
+  color: #7c5210;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.brief-flagged-item {
+  border-color: #e4c791;
+}
+.brief-mcp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.brief-mcp-pre {
+  margin: 0;
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border, #e5e9e2);
+  background: #f9faf6;
+  font-size: 0.75rem;
+  max-height: 200px;
+  overflow: auto;
+}
+.inspector-brief-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+  color: var(--green, #315e4e);
+}
+.connection-count-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--sage, #e9f0e8);
+  color: var(--green, #315e4e);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.grouped-edge-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border, #e5e9e2);
+}
+.grouped-edge-entry:first-of-type {
+  border-top: 0;
+  padding-top: 4px;
+}
+.grouped-edge-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.grouped-edge-type {
+  font-weight: 600;
+  font-size: 0.82rem;
+  color: var(--green, #315e4e);
+}
+.no-connection-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px dashed var(--border, #d8ded5);
+  background: #fafbf8;
+  font-size: 0.82rem;
+  color: var(--muted, #6b766e);
+}
+.gaps-overlay-wrap {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+}
+.gaps-overlay-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border, #e5e9e2);
+  background: #fbfcf9;
+  font-size: 0.85rem;
+}
+
+/* W-03: Resume investigation (M1), Memory cards & timed recaps (M2), 3-axis review (R1) */
+.brief-resume-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid #bfd2c3;
+  background: #f1f6f1;
+}
+.brief-resume-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 0.8rem;
+  color: #4b6151;
+}
+.brief-resume-copy strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--green, #315e4e);
+  font-size: 0.82rem;
+}
+.brief-saved-takeaway {
+  padding: 9px 11px;
+  border-radius: 8px;
+  border-left: 3px solid var(--green, #315e4e);
+  background: #f6f9f4;
+  font-size: 0.84rem;
+}
+.brief-saved-takeaway-label {
+  display: block;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--green, #315e4e);
+  margin-bottom: 3px;
+}
+.brief-saved-takeaway p {
+  margin: 0;
+  color: #2f3b32;
+  white-space: pre-wrap;
+}
+.recap-budget-pills {
+  display: inline-flex;
+  gap: 4px;
+}
+.recap-budget-pills button {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border, #d6ddd2);
+  background: #fff;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #4b6151;
+  cursor: pointer;
+}
+.recap-budget-pills button.active {
+  background: var(--green, #315e4e);
+  border-color: var(--green, #315e4e);
+  color: #fff;
+}
+.recap-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border, #dde4d9);
+  background: #fbfcf9;
+  font-size: 0.82rem;
+}
+.recap-anchor-btn {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  text-align: left;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border, #dde4d9);
+  background: #fff;
+}
+.recap-anchor-btn:hover {
+  border-color: var(--green, #315e4e);
+  background: var(--sage, #e9f0e8);
+}
+.recap-insight {
+  margin: 0;
+  color: #2b382f;
+  line-height: 1.45;
+}
+.recap-caveat {
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: #fdf6e9;
+  border: 1px solid #e4c791;
+  color: #6b4810;
+  font-size: 0.78rem;
+}
+.recap-caveat.missing {
+  background: #f6f7f5;
+  border-color: #d6dcd3;
+  color: #5d6960;
+}
+.recap-personal {
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: #eff5ef;
+  border: 1px solid #cfe0d2;
+  color: #2d4736;
+  font-size: 0.78rem;
+}
+.recap-personal p {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+}
+.recap-detail-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-top: 1px solid var(--border, #e5e9e2);
+  padding-top: 8px;
+}
+.recap-subheading {
+  display: block;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #4f6354;
+  margin-bottom: 4px;
+}
+.recap-link-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.recap-link-chips button {
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border, #d8dfd4);
+  background: #fff;
+  font-size: 0.75rem;
+  color: #365242;
+}
+.recap-link-chips button:hover {
+  border-color: var(--green, #315e4e);
+  background: var(--sage, #e9f0e8);
+}
+.recap-list {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 0.78rem;
+}
+.recap-equation {
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border, #e0e6dd);
+  background: #fff;
+  margin-bottom: 5px;
+}
+.recap-equation-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.75rem;
+  margin-bottom: 4px;
+}
+.memory-prompt-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+.brief-save-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.reading-review-card,
+.node-takeaway-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px;
+  margin: 10px 0;
+  border-radius: 8px;
+  border: 1px solid var(--border, #e0e6dd);
+  background: #fafbf8;
+}
+.reading-review-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: #3b4b40;
+}
+.reading-review-row select {
+  max-width: 140px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border, #ced6ca);
+  background: #fff;
+  font-size: 0.78rem;
+  color: #27372d;
+}
+.r1-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid #d5ddd2;
+  background: #fff;
+  font-size: 0.74rem;
+  text-transform: capitalize;
+  color: #465a4c;
 }

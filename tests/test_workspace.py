@@ -171,7 +171,7 @@ def test_persistence_survives_reopen_and_export_has_no_api_keys(client):
     assert len(reopened.get("/api/graph").json()["nodes"]) == len(nodes) + 1
     exported = reopened.get("/api/export")
     assert exported.status_code == 200
-    assert exported.json()["schema_version"] == "3.0"
+    assert exported.json()["schema_version"] == "4.0"
     assert not exported.json()["documents_included"]
     assert len(exported.json()["tables"]["runs"]) == 1
     run = exported.json()["tables"]["runs"][0]

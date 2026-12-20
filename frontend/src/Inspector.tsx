@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDownRight,
+  ArrowLeft,
   ArrowUpRight,
   BookOpen,
   Check,
@@ -21,9 +23,11 @@ import { CitedText } from './Citations';
 import SourceTypesetting from './SourceTypesetting';
 import PdfExcerpt from './PdfExcerpt';
 import NodeVisualization from './NodeVisualization';
+import { groupConnectionsByPeer, isIncompleteNodeLabel, type GroupedConnection } from './argumentProjection';
 import { nodeName, nodeSummary } from './graphPresentation';
-import { connectionGroups, dependency, flowLabel } from './graphNavigation';
+import { dependency, flowLabel } from './graphNavigation';
 import { canVisualize } from './plotExpression';
+import { resolveNodeReadingReview } from './readingMemory';
 import {
   edgeOrigin,
   edgeOriginLabel,
@@ -31,6 +35,7 @@ import {
   kinds,
   toKnowledge,
   type Assessment,
+  type ExtractionAccuracy,
   type Graph,
   type GraphEdge,
   type GraphNode,
@@ -38,7 +43,10 @@ import {
   type NodePresentation,
   type Paper,
   type Passage,
+  type PersonalUnderstanding,
+  type ReadingReviewAxes,
   type Revision,
+  type ScientificAssessment,
   type SemanticReport,
 } from './types';
 
@@ -62,6 +70,11 @@ export default function Inspector({
   supportLoading = false,
   onProposeLink,
   onProposeSupportLinks,
+  onBackToBrief,
+  onInspectGaps,
+  nodeTakeaway = '',
+  onSaveNodeTakeaway,
+  onUpdateReadingReview,
 }: {
   node: GraphNode;
   paper?: Paper;
@@ -82,6 +95,11 @@ export default function Inspector({
   supportLoading?: boolean;
   onProposeLink?: (sourcePassageId: string, targetPassageId: string) => void;
   onProposeSupportLinks?: (nodeId: string) => void;
+  onBackToBrief?: () => void;
+  onInspectGaps?: () => void;
+  nodeTakeaway?: string;
+  onSaveNodeTakeaway?: (text: string) => Promise<void> | void;
+  onUpdateReadingReview?: (patch: Partial<ReadingReviewAxes>) => Promise<void> | void;
 }) {
   const [editing, setEditing] = useState(false),
     [draft, setDraft] = useState(toKnowledge(node)),
@@ -89,6 +107,8 @@ export default function Inspector({
     [saveError, setSaveError] = useState('');
   const [name, setName] = useState(node.name ?? ''),
     [summary, setSummary] = useState(node.summary ?? '');
+  const [takeawayDraft, setTakeawayDraft] = useState(nodeTakeaway),
+    [takeawayStatus, setTakeawayStatus] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false),
     [history, setHistory] = useState<Revision[]>([]),
     [historyError, setHistoryError] = useState('');
@@ -105,6 +125,10 @@ export default function Inspector({
     setHistory([]);
     setHistoryError('');
   }, [node.id, node.version]);
+  useEffect(() => {
+    setTakeawayDraft(nodeTakeaway);
+    setTakeawayStatus('');
+  }, [node.id, nodeTakeaway]);
   useEffect(() => {
     if (!editing) {
       setName(node.name ?? '');
@@ -134,14 +158,14 @@ export default function Inspector({
     prerequisites: incoming,
     consequences: outgoing,
     related: other,
-  } = connectionGroups(graph, node.id);
+  } = groupConnectionsByPeer(graph, node.id);
   const isIsolated = incoming.length === 0 && outgoing.length === 0 && other.length === 0;
   const nodePassages = new Set(node.anchors.map((a) => a.passage_id));
   const connectedIds = new Set([
     node.id,
-    ...incoming.map((e) => (e.source === node.id ? e.target : e.source)),
-    ...outgoing.map((e) => (e.source === node.id ? e.target : e.source)),
-    ...other.map((e) => (e.source === node.id ? e.target : e.source)),
+    ...incoming.map((g) => g.peerId),
+    ...outgoing.map((g) => g.peerId),
+    ...other.map((g) => g.peerId),
   ]);
   const seenMatchUnits = new Set<string>();
   const nodeSupportMatches: {
@@ -174,98 +198,143 @@ export default function Inspector({
   );
   const firstPassage = passages.find((p) => node.anchors.some((a) => a.passage_id === p.id));
   const challenged = Object.values(node.evaluations).includes('challenged');
-  const connection = (edge: GraphEdge) => {
-    const peer = graph.nodes.find((n) => n.id === (edge.source === node.id ? edge.target : edge.source));
+  const labelFlagged = node.type !== 'source' && isIncompleteNodeLabel(nodeName(node, graph));
+  const readingReview = resolveNodeReadingReview(node);
+
+  const renderEdgeDetails = (edge: GraphEdge) => {
     const origin = edgeOrigin(edge);
     const ready = [edge.source, edge.target].every((id) =>
       graph.nodes.some((n) => n.id === id && !n.candidate),
     );
     return (
-      <article className="compact-connection" key={edge.id}>
-        <button className="connection-peer" onClick={() => peer && onSelect(peer)} disabled={!peer}>
+      <div className="grouped-edge-entry" key={edge.id}>
+        <div className="grouped-edge-header">
+          <span className="grouped-edge-type">{flowLabel(edge)}</span>
+          {edge.candidate && (
+            <span className="connection-pending">
+              <Clock3 size={11} />
+              Unreviewed link
+            </span>
+          )}
+          {origin === 'scattered_support' && (
+            <span className="connection-origin-badge scattered_support">
+              <Sparkles size={11} />
+              {edge.candidate ? 'Gaps suggestion' : 'Gaps support'}
+            </span>
+          )}
+          {origin === 'extraction_inferred' && (
+            <span className="connection-origin-badge extraction_inferred">Inferred alias</span>
+          )}
+          {origin === 'cross_paper' && (
+            <span className="connection-origin-badge cross_paper">Cross-paper</span>
+          )}
+        </div>
+        <p>
+          <CitedText text={edge.rationale || 'No justification recorded.'} />
+        </p>
+        <span className="subtle">
+          {edgeOriginLabel(edge)} · {humanize(edge.type)}
+        </span>
+        <div>
+          <button className="text-button" onClick={() => onEditEdge(edge)}>
+            <Pencil size={12} />
+            Edit link
+          </button>
+          {edge.anchors?.map((a, i) => (
+            <button className="text-button" key={i} onClick={() => onSource(a.passage_id)}>
+              Evidence
+              <ArrowUpRight size={12} />
+            </button>
+          ))}
+        </div>
+        {edge.candidate && (
+          <>
+            <div className="dependency-review">
+              <button
+                className="button"
+                disabled={busy || !ready}
+                onClick={() => void onReviewEdge(edge, 'accept')}
+              >
+                Accept connection
+              </button>
+              <button className="button" disabled={busy} onClick={() => void onReviewEdge(edge, 'reject')}>
+                Reject
+              </button>
+            </div>
+            {!ready && <p className="subtle">Review both nodes before accepting the link.</p>}
+          </>
+        )}
+      </div>
+    );
+  };
+
+  const connection = (group: GroupedConnection) => {
+    const firstEdge = group.edges[0];
+    const hasInferred = group.edges.some((e) => edgeOrigin(e) === 'extraction_inferred');
+    const hasCrossPaper = group.edges.some((e) => edgeOrigin(e) === 'cross_paper');
+    return (
+      <article className="compact-connection" key={`${group.direction}:${group.peerId}`}>
+        <button
+          className="connection-peer"
+          onClick={() => group.peer && onSelect(group.peer)}
+          disabled={!group.peer}
+        >
           <span>
-            <strong>{peer ? nodeName(peer, graph) : 'Unavailable node'}</strong>
+            <strong>{group.peer ? nodeName(group.peer, graph) : 'Unavailable node'}</strong>
             <small>
-              {flowLabel(edge)}
-              {dependency(edge) ? '' : edge.source === node.id ? ' · outgoing' : ' · incoming'}
+              {group.edges.length > 1 ? group.countLabel : flowLabel(firstEdge)}
+              {group.edges.length === 1 && !dependency(firstEdge)
+                ? firstEdge.source === node.id
+                  ? ' · outgoing'
+                  : ' · incoming'
+                : ''}
             </small>
           </span>
           <ArrowUpRight size={14} />
         </button>
-        {(edge.candidate || origin !== 'extraction') && (
+        {(group.edges.length > 1 ||
+          group.hasCandidate ||
+          group.hasScattered ||
+          hasInferred ||
+          hasCrossPaper) && (
           <div className="connection-badges">
-            {edge.candidate && (
+            {group.edges.length > 1 && <span className="connection-count-pill">{group.countLabel}</span>}
+            {group.hasCandidate && (
               <span className="connection-pending">
                 <Clock3 size={11} />
                 Unreviewed link
               </span>
             )}
-            {origin === 'scattered_support' && (
+            {group.hasScattered && (
               <span className="connection-origin-badge scattered_support">
                 <Sparkles size={11} />
-                {edge.candidate ? 'Gaps suggestion' : 'Gaps support'}
+                Gaps support
               </span>
             )}
-            {origin === 'extraction_inferred' && (
+            {hasInferred && (
               <span className="connection-origin-badge extraction_inferred">Inferred alias</span>
             )}
-            {origin === 'cross_paper' && (
-              <span className="connection-origin-badge cross_paper">Cross-paper</span>
-            )}
+            {hasCrossPaper && <span className="connection-origin-badge cross_paper">Cross-paper</span>}
           </div>
         )}
         <details className="connection-more">
-          <summary>Link details</summary>
-          <p>
-            <CitedText text={edge.rationale || 'No rationale recorded.'} />
-          </p>
-          <span className="subtle">
-            {edgeOriginLabel(edge)} · {humanize(edge.type)}
-          </span>
-          <div>
-            <button className="text-button" onClick={() => onEditEdge(edge)}>
-              <Pencil size={12} />
-              Edit link
-            </button>
-            {edge.anchors?.map((a, i) => (
-              <button className="text-button" key={i} onClick={() => onSource(a.passage_id)}>
-                Evidence
-                <ArrowUpRight size={12} />
-              </button>
-            ))}
-          </div>
-          {edge.candidate && (
-            <>
-              <div className="dependency-review">
-                <button
-                  className="button"
-                  disabled={busy || !ready}
-                  onClick={() => void onReviewEdge(edge, 'accept')}
-                >
-                  Accept connection
-                </button>
-                <button className="button" disabled={busy} onClick={() => void onReviewEdge(edge, 'reject')}>
-                  Reject
-                </button>
-              </div>
-              {!ready && <p className="subtle">Review both nodes before accepting the link.</p>}
-            </>
-          )}
+          <summary>Why does this follow?</summary>
+          {group.edges.map(renderEdgeDetails)}
         </details>
       </article>
     );
   };
-  const connections = (label: string, edges: GraphEdge[]) => (
+  const connections = (label: string, groups: GroupedConnection[]) => (
     <div className="connection-group" key={label}>
       <div className="connection-group-title">
         {label}
-        <span>{edges.length}</span>
+        <span>{groups.length}</span>
       </div>
-      {edges.length ? edges.slice(0, 4).map(connection) : <p className="subtle">None recorded.</p>}
-      {edges.length > 4 && (
+      {groups.length ? groups.slice(0, 4).map(connection) : <p className="subtle">None recorded.</p>}
+      {groups.length > 4 && (
         <details className="connections-overflow">
-          <summary>Show {edges.length - 4} more</summary>
-          {edges.slice(4).map(connection)}
+          <summary>Show {groups.length - 4} more</summary>
+          {groups.slice(4).map(connection)}
         </details>
       )}
     </div>
@@ -274,8 +343,17 @@ export default function Inspector({
     <aside className="inspector compact-inspector" aria-label="Knowledge details">
       <div className="inspector-heading">
         <span>
-          <span className="type-dot" />
-          Knowledge details
+          {onBackToBrief ? (
+            <button type="button" className="text-button inspector-brief-back" onClick={onBackToBrief}>
+              <ArrowLeft size={13} />
+              Paper Brief
+            </button>
+          ) : (
+            <>
+              <span className="type-dot" />
+              Knowledge details
+            </>
+          )}
         </span>
         <button className="icon-button" onClick={onClose} aria-label="Close details">
           <X size={17} />
@@ -361,6 +439,12 @@ export default function Inspector({
             <h2 className="inspector-node-name">
               <CitedText text={nodeName(node, graph)} />
             </h2>
+            {labelFlagged && (
+              <p className="incomplete-label-banner" role="status">
+                <AlertTriangle size={13} />
+                Incomplete label — verify against source
+              </p>
+            )}
             <div className="inspector-summary">
               <span className="summary-caption">
                 {node.summary?.trim() ? 'Summary' : 'Statement excerpt'}
@@ -386,6 +470,16 @@ export default function Inspector({
                   {canVisualize(node) && <NodeVisualization node={node} graph={graph} />}
                 </div>
                 <section className="inspector-connections" aria-label="Scientific connections">
+                  {isIsolated && (
+                    <div className="no-connection-banner" role="status">
+                      <span>No connection recorded.</span>
+                      {onInspectGaps && (
+                        <button type="button" className="text-button" onClick={onInspectGaps}>
+                          Inspect gaps
+                        </button>
+                      )}
+                    </div>
+                  )}
                   {connections('Prerequisites', incoming)}
                   {connections('Consequences', outgoing)}
                   {other.length > 0 && connections('Other connections', other)}
@@ -548,6 +642,114 @@ export default function Inspector({
               </p>
             </details>
           ))}
+        {node.type !== 'source' && (
+          <section className="reading-review-card" aria-label="Reading review">
+            <div className="connection-group-title">
+              Reading review
+              <span className="subtle">3 independent axes</span>
+            </div>
+            <div className="reading-review-row">
+              <span>Extraction accuracy</span>
+              {onUpdateReadingReview ? (
+                <select
+                  aria-label="Extraction accuracy"
+                  disabled={busy}
+                  value={readingReview.extraction_accuracy}
+                  onChange={(e) =>
+                    void onUpdateReadingReview({
+                      extraction_accuracy: e.target.value as ExtractionAccuracy,
+                    })
+                  }
+                >
+                  <option value="proposed">Proposed</option>
+                  <option value="confirmed">Confirmed</option>
+                  <option value="corrected">Corrected</option>
+                  <option value="rejected">Rejected</option>
+                </select>
+              ) : (
+                <span className="r1-pill">{humanize(readingReview.extraction_accuracy)}</span>
+              )}
+            </div>
+            <div className="reading-review-row">
+              <span>Scientific assessment</span>
+              {onUpdateReadingReview ? (
+                <select
+                  aria-label="Scientific assessment"
+                  disabled={busy}
+                  value={readingReview.scientific_assessment}
+                  onChange={(e) =>
+                    void onUpdateReadingReview({
+                      scientific_assessment: e.target.value as ScientificAssessment,
+                    })
+                  }
+                >
+                  <option value="unassessed">Unassessed</option>
+                  <option value="supported">Supported</option>
+                  <option value="questionable">Questionable</option>
+                  <option value="disputed">Disputed</option>
+                </select>
+              ) : (
+                <span className="r1-pill">{humanize(readingReview.scientific_assessment)}</span>
+              )}
+            </div>
+            <div className="reading-review-row">
+              <span>Personal understanding</span>
+              {onUpdateReadingReview ? (
+                <select
+                  aria-label="Personal understanding"
+                  disabled={busy}
+                  value={readingReview.personal_understanding}
+                  onChange={(e) =>
+                    void onUpdateReadingReview({
+                      personal_understanding: e.target.value as PersonalUnderstanding,
+                    })
+                  }
+                >
+                  <option value="unfamiliar">Unfamiliar</option>
+                  <option value="understood">Understood</option>
+                  <option value="revisit">Revisit</option>
+                </select>
+              ) : (
+                <span className="r1-pill">{humanize(readingReview.personal_understanding)}</span>
+              )}
+            </div>
+          </section>
+        )}
+        {node.type !== 'source' && onSaveNodeTakeaway && (
+          <section className="node-takeaway-card" aria-label="Personal takeaway">
+            <label className="field-label">
+              My takeaway for this result
+              <textarea
+                rows={2}
+                placeholder="Personal note kept separate from extracted source text…"
+                value={takeawayDraft}
+                onChange={(e) => {
+                  setTakeawayDraft(e.target.value);
+                  setTakeawayStatus('');
+                }}
+              />
+            </label>
+            <div className="brief-save-row">
+              <button
+                type="button"
+                className="button"
+                disabled={busy}
+                onClick={async () => {
+                  await onSaveNodeTakeaway(takeawayDraft);
+                  setTakeawayStatus('Saved takeaway.');
+                }}
+              >
+                <Save size={13} />
+                Save takeaway
+              </button>
+              {takeawayStatus && (
+                <span className="subtle" role="status">
+                  {takeawayStatus}
+                </span>
+              )}
+            </div>
+          </section>
+        )}
         {node.type !== 'source' && (
           <details
             className="inspector-disclosure"

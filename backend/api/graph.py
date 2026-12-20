@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
 from ..core.models import (
+    SCHEMA_VERSION,
     EdgeInput,
     Edit,
     Knowledge,
@@ -373,7 +374,7 @@ def register_graph(app, store) -> None:
         with store.connect() as db:
             result = {
                 "format": "axiom-knowledge-graph",
-                "schema_version": "3.0",
+                "schema_version": SCHEMA_VERSION,
                 "exported_at": now(),
                 "tables": {
                     table: [
@@ -384,7 +385,8 @@ def register_graph(app, store) -> None:
                 },
                 "documents_included": False,
                 "source_math_files_included": False,
-                "note": "JSON includes text, source anchors, proposals, extraction artifacts and history. Back up the full data directory for PDF bytes and imported source-math snapshots.",
+                "visualization_files_included": False,
+                "note": "JSON includes text, source anchors, proposals, extraction artifacts, saved visualization specs, reading state, notes, and history. Back up the full data directory for PDF bytes, imported source-math snapshots, and saved visualization HTML files.",
             }
             return JSONResponse(
                 result, headers={"Content-Disposition": 'attachment; filename="axiom-graph.json"'}

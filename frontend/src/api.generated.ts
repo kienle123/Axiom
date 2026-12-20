@@ -328,6 +328,126 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/documents/{document_id}/reading-state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Reading State */
+        get: operations["get_reading_state_api_documents__document_id__reading_state_get"];
+        /** Put Reading State */
+        put: operations["put_reading_state_api_documents__document_id__reading_state_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/documents/{document_id}/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Notes */
+        get: operations["get_notes_api_documents__document_id__notes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/documents/{document_id}/notes/paper-card": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Paper Card */
+        put: operations["put_paper_card_api_documents__document_id__notes_paper_card_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/documents/{document_id}/notes/nodes/{entity_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Node Takeaway */
+        put: operations["put_node_takeaway_api_documents__document_id__notes_nodes__entity_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/documents/{document_id}/notes/selections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Selection Note */
+        post: operations["create_selection_note_api_documents__document_id__notes_selections_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/documents/{document_id}/notes/{note_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Archive Note */
+        delete: operations["archive_note_api_documents__document_id__notes__note_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/nodes/{entity_id}/reading-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Patch Reading Review */
+        patch: operations["patch_reading_review_api_nodes__entity_id__reading_review_patch"];
+        trace?: never;
+    };
     "/api/projects": {
         parameters: {
             query?: never;
@@ -922,6 +1042,10 @@ export interface components {
             passage_id: string;
             /** Quote */
             quote: string;
+            /** Role */
+            role?: ("statement" | "proof" | "application") | null;
+            /** Precision */
+            precision?: ("exact" | "paragraph" | "caption" | "panel" | "page") | null;
         };
         /** ApplyRequest */
         ApplyRequest: {
@@ -980,6 +1104,7 @@ export interface components {
             type: components["schemas"]["Relationship"];
             /** Rationale */
             rationale: string;
+            premise_group?: components["schemas"]["PremiseGroup"] | null;
         };
         /** Edit */
         Edit: {
@@ -1002,6 +1127,7 @@ export interface components {
             type: components["schemas"]["Relationship"];
             /** Rationale */
             rationale: string;
+            premise_group?: components["schemas"]["PremiseGroup"] | null;
             /** Expected Version */
             expected_version: number;
             /**
@@ -1237,12 +1363,118 @@ export interface components {
          * @enum {string}
          */
         NodeType: "concept" | "claim" | "assumption" | "mathematical_relation" | "method" | "model" | "evidence" | "source" | "derivation" | "hypothesis" | "theorem" | "lemma" | "proposition" | "corollary" | "proof" | "experiment" | "experimental_claim";
+        /**
+         * PaperNotePayload
+         * @description M2 personal memory card, per-node takeaway, or selection note payload.
+         */
+        PaperNotePayload: {
+            /**
+             * In Own Words
+             * @default
+             */
+            in_own_words: string;
+            /**
+             * Clever Step
+             * @default
+             */
+            clever_step: string;
+            /**
+             * Must Be True
+             * @default
+             */
+            must_be_true: string;
+            /**
+             * Remains Unconvincing
+             * @default
+             */
+            remains_unconvincing: string;
+            /**
+             * Why Read
+             * @default
+             */
+            why_read: string;
+            /**
+             * How To Use
+             * @default
+             */
+            how_to_use: string;
+            /**
+             * Takeaway
+             * @default
+             */
+            takeaway: string;
+            /** Quote */
+            quote?: string | null;
+            /** Page */
+            page?: number | null;
+            /** Passage Id */
+            passage_id?: string | null;
+        };
+        /** PaperNoteUpdate */
+        PaperNoteUpdate: {
+            payload: components["schemas"]["PaperNotePayload"];
+            /** Expected Version */
+            expected_version?: number | null;
+        };
+        /**
+         * PaperReadingStatePayload
+         * @description Per-paper M1 Resume Investigation state persisted in paper_reading_state.
+         */
+        PaperReadingStatePayload: {
+            /** Selected Node Id */
+            selected_node_id?: string | null;
+            /** Route Id */
+            route_id?: string | null;
+            /** Dependency Direction */
+            dependency_direction?: ("upstream" | "downstream" | "both") | null;
+            /** Dependency Path */
+            dependency_path?: string[];
+            /** Layout Mode */
+            layout_mode?: string | null;
+            /** Zoom */
+            zoom?: number | null;
+            /** Pan X */
+            pan_x?: number | null;
+            /** Pan Y */
+            pan_y?: number | null;
+            /** Expanded Steps */
+            expanded_steps?: string[];
+            /** Pdf Page */
+            pdf_page?: number | null;
+            /** Pdf Scroll Top */
+            pdf_scroll_top?: number | null;
+            /** Active Visualization Id */
+            active_visualization_id?: string | null;
+            /** Active Visualization Modality */
+            active_visualization_modality?: ("anatomy" | "derivation" | "quantitative_plot" | "stress_test" | "toy_template" | "toy_applet") | null;
+            /**
+             * Active Question
+             * @default
+             */
+            active_question: string;
+        };
         /** PositionInput */
         PositionInput: {
             /** X */
             x: number;
             /** Y */
             y: number;
+        };
+        /** PremiseGroup */
+        PremiseGroup: {
+            /** Group Id */
+            group_id: string;
+            /**
+             * Logic
+             * @default joint_and
+             * @enum {string}
+             */
+            logic: "joint_and" | "alternative_route";
+            /**
+             * Label
+             * @default
+             */
+            label: string;
         };
         /** ProjectEdit */
         ProjectEdit: {
@@ -1266,6 +1498,23 @@ export interface components {
              */
             description: string;
         };
+        /** ReadingReviewPatch */
+        ReadingReviewPatch: {
+            /** Extraction Accuracy */
+            extraction_accuracy?: ("proposed" | "confirmed" | "corrected" | "rejected") | null;
+            /** Scientific Assessment */
+            scientific_assessment?: ("unassessed" | "supported" | "questionable" | "disputed") | null;
+            /** Personal Understanding */
+            personal_understanding?: ("unfamiliar" | "understood" | "revisit") | null;
+            /** Expected Graph Version */
+            expected_graph_version?: number | null;
+        };
+        /** ReadingStateUpdate */
+        ReadingStateUpdate: {
+            state: components["schemas"]["PaperReadingStatePayload"];
+            /** Expected Version */
+            expected_version?: number | null;
+        };
         /**
          * Relationship
          * @enum {string}
@@ -1286,6 +1535,12 @@ export interface components {
              * @default
              */
             note: string;
+        };
+        /** SelectionNoteCreate */
+        SelectionNoteCreate: {
+            payload: components["schemas"]["PaperNotePayload"];
+            /** Entity Id */
+            entity_id?: string | null;
         };
         /** SessionLoginRequest */
         SessionLoginRequest: {
@@ -1908,6 +2163,276 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    get_reading_state_api_documents__document_id__reading_state_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_reading_state_api_documents__document_id__reading_state_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReadingStateUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_notes_api_documents__document_id__notes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_paper_card_api_documents__document_id__notes_paper_card_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaperNoteUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_node_takeaway_api_documents__document_id__notes_nodes__entity_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: string;
+                entity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaperNoteUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_selection_note_api_documents__document_id__notes_selections_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SelectionNoteCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    archive_note_api_documents__document_id__notes__note_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: string;
+                note_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_reading_review_api_nodes__entity_id__reading_review_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                entity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReadingReviewPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

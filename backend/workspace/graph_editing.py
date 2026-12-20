@@ -10,7 +10,14 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import Field
 
-from ..core.models import EdgeInput, NodePresentation, StrictModel, validate_relationship_roles
+from ..core.models import (
+    EdgeInput,
+    Evaluations,
+    NodePresentation,
+    StrictModel,
+    map_evaluations_to_r1,
+    validate_relationship_roles,
+)
 from ..core.store import dump, now, revision, uid
 
 
@@ -59,15 +66,45 @@ def node_record(db, identity, include_deleted=False):
     return {**dict(row), **json.loads(row["payload"]), "candidate": pending}
 
 
+_VALID_EXTRACTION_ACCURACY = frozenset({"proposed", "confirmed", "corrected", "rejected"})
+_VALID_SCIENTIFIC_ASSESSMENT = frozenset({"unassessed", "supported", "questionable", "disputed"})
+_VALID_PERSONAL_UNDERSTANDING = frozenset({"unfamiliar", "understood", "revisit"})
+
+
+def resolve_reading_review(node: dict, meta: dict | None) -> dict[str, str]:
+    """Compute R1 3-axis review state from legacy Evaluations plus stored reading_review overrides."""
+    raw_evals = node.get("evaluations") or {}
+    evaluations = Evaluations.model_validate(raw_evals) if isinstance(raw_evals, dict) else Evaluations()
+    is_pending = bool(node.get("candidate"))
+    version = int(node.get("version") or 1)
+    base = map_evaluations_to_r1(
+        evaluations,
+        review_status="pending" if is_pending else "accepted",
+        corrected=(not is_pending and version > 2),
+    ).model_dump(mode="json")
+    stored = (meta["payload"] if meta and isinstance(meta.get("payload"), dict) else {}).get("reading_review")
+    if isinstance(stored, dict):
+        if stored.get("extraction_accuracy") in _VALID_EXTRACTION_ACCURACY:
+            base["extraction_accuracy"] = stored["extraction_accuracy"]
+        if stored.get("scientific_assessment") in _VALID_SCIENTIFIC_ASSESSMENT:
+            base["scientific_assessment"] = stored["scientific_assessment"]
+        if stored.get("personal_understanding") in _VALID_PERSONAL_UNDERSTANDING:
+            base["personal_understanding"] = stored["personal_understanding"]
+    return base
+
+
 def apply_node_presentation(node: dict, meta: dict | None) -> dict:
     payload = meta["payload"] if meta else {}
-    return {
+    result = {
         **node,
         "name": payload.get("name", ""),
         "summary": payload.get("summary", ""),
         "collapsed": payload.get("collapsed", False),
         "graph_version": meta["version"] if meta else 0,
     }
+    if node.get("type") != "source":
+        result["reading_review"] = resolve_reading_review(node, meta)
+    return result
 
 
 def node_presentation(db, node):
@@ -86,6 +123,7 @@ def format_edge_record(
     meta_payload = meta["payload"] if meta else {}
     evidence = json.loads(origin_proposal["payload"]) if origin_proposal else (item if pending else {})
     item["anchors"] = meta_payload.get("anchors", evidence.get("anchors", []))
+    item["premise_group"] = meta_payload.get("premise_group", evidence.get("premise_group"))
     item["human_authored"] = meta_payload.get(
         "human_authored",
         evidence.get("human_authored", not pending and not origin_proposal),
@@ -274,6 +312,16 @@ def add_connection(db, body):
             "INSERT INTO edges VALUES (?,?,?,?,?,?,?)",
             (entity, body.source, body.target, body.type.value, body.rationale, None, now()),
         )
+        if body.premise_group is not None:
+            save_customization(
+                db,
+                entity,
+                "edge",
+                a["document_id"],
+                0,
+                payload={"premise_group": body.premise_group.model_dump(mode="json")},
+                record=False,
+            )
     revision(
         db,
         entity,
@@ -353,6 +401,11 @@ def register_graph_editing(app, store):
                 body.type.value,
             )
             anchors = [] if changed else before["anchors"]
+            premise_group = (
+                body.premise_group.model_dump(mode="json")
+                if body.premise_group is not None
+                else (None if changed else before.get("premise_group"))
+            )
             version = before["version"] + 1
             meta_version = save_customization(
                 db,
@@ -360,7 +413,12 @@ def register_graph_editing(app, store):
                 "edge",
                 a["document_id"],
                 body.expected_graph_version,
-                payload={"edge_version": version, "human_authored": True, "anchors": anchors},
+                payload={
+                    "edge_version": version,
+                    "human_authored": True,
+                    "anchors": anchors,
+                    "premise_group": premise_group,
+                },
                 record=False,
             )
             after = {
@@ -369,6 +427,7 @@ def register_graph_editing(app, store):
                 "type": body.type.value,
                 "rationale": body.rationale,
                 "anchors": anchors,
+                "premise_group": premise_group,
                 "human_authored": True,
             }
             if before["candidate"]:

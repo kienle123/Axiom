@@ -26,7 +26,7 @@ type PaperTopBarProps = {
   busy: boolean;
   onBackToOverview: () => void;
   onSelectPaper: (paper: Paper) => void;
-  onSwitchView: (next: 'graph' | 'reader' | 'review' | 'analysis') => void;
+  onSwitchView: (next: 'graph' | 'reader' | 'review') => void;
   onOpenPalette: () => void;
   onOpenCitations: () => void;
   onOpenRuns: () => void;
@@ -83,9 +83,8 @@ export function PaperTopBar({
           {(
             [
               { key: 'graph', icon: Network, label: 'Graph' },
-              { key: 'reader', icon: BookOpen, label: 'Source' },
+              { key: 'reader', icon: BookOpen, label: 'Read' },
               { key: 'review', icon: CheckCircle2, label: 'Review' },
-              { key: 'analysis', icon: Search, label: 'Gaps' },
             ] as const
           ).map((t) => (
             <button
@@ -157,11 +156,18 @@ type ContextStripProps = {
   status: string;
   showProvenance: boolean;
   splitPdf: boolean;
+  gapsOpen?: boolean;
+  briefOpen?: boolean;
+  resumeAvailable?: boolean;
   onQueryChange: (value: string) => void;
   onKindChange: (value: string) => void;
   onChipSelect: (chip: 'all' | 'pending' | 'results' | 'proofs') => void;
   onShowProvenanceChange: (checked: boolean) => void;
   onToggleSplitPdf: () => void;
+  onToggleGaps?: () => void;
+  onToggleBrief?: () => void;
+  onBackToGraph?: () => void;
+  onResumeInvestigation?: () => void;
 };
 
 export function ContextStrip({
@@ -179,11 +185,18 @@ export function ContextStrip({
   status,
   showProvenance,
   splitPdf,
+  gapsOpen = false,
+  briefOpen = false,
+  resumeAvailable = false,
   onQueryChange,
   onKindChange,
   onChipSelect,
   onShowProvenanceChange,
   onToggleSplitPdf,
+  onToggleGaps,
+  onToggleBrief,
+  onBackToGraph,
+  onResumeInvestigation,
 }: ContextStripProps) {
   const activeChip =
     status === 'pending' && kind === 'all'
@@ -293,6 +306,17 @@ export function ContextStrip({
             </div>
           </>
         )}
+        {view === 'graph' && hasPaper && onToggleGaps && (
+          <button
+            type="button"
+            className={`split-pdf-toggle ${gapsOpen ? 'active' : ''}`}
+            aria-pressed={gapsOpen}
+            onClick={onToggleGaps}
+          >
+            <Search size={14} />
+            <span>Gaps</span>
+          </button>
+        )}
         {view === 'graph' && hasPaper && (
           <button
             type="button"
@@ -302,6 +326,29 @@ export function ContextStrip({
           >
             <Columns2 size={14} />
             <span>Split PDF</span>
+          </button>
+        )}
+        {view === 'reader' && hasPaper && onBackToGraph && (
+          <button type="button" className="split-pdf-toggle" onClick={onBackToGraph}>
+            <ArrowLeft size={14} />
+            <span>Back to Graph</span>
+          </button>
+        )}
+        {hasPaper && resumeAvailable && !briefOpen && onResumeInvestigation && (
+          <button type="button" className="split-pdf-toggle" onClick={onResumeInvestigation}>
+            <Clock3 size={14} />
+            <span>Resume</span>
+          </button>
+        )}
+        {(view === 'graph' || view === 'reader') && hasPaper && onToggleBrief && (
+          <button
+            type="button"
+            className={`split-pdf-toggle ${briefOpen ? 'active' : ''}`}
+            aria-pressed={briefOpen}
+            onClick={onToggleBrief}
+          >
+            <Sparkles size={14} />
+            <span>Paper Brief</span>
           </button>
         )}
       </div>

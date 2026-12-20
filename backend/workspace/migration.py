@@ -9,6 +9,11 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 from ..core.store import ALL_TABLES, DATABASE_VERSION, Store, now, validated_table
+from .visualization_files import (
+    copy_visualization_files,
+    expected_visualization_files,
+    verify_visualization_files,
+)
 
 TABLES = ALL_TABLES
 
@@ -74,6 +79,10 @@ def inspect_workspace(root: Path):
             path = root / "documents" / f"{doc_id}.pdf"
             if path.is_symlink() or not path.is_file() or file_hash(path) != expected:
                 raise RuntimeError(f"PDF is missing, changed, or symlinked: {doc_id}")
+        try:
+            verify_visualization_files(root, expected_visualization_files(db))
+        except ValueError as exc:
+            raise RuntimeError(str(exc)) from exc
     return counts
 
 
@@ -103,6 +112,7 @@ def migrate_workspace(source: Path, target: Path):
                 closing(sqlite3.connect(stage / "knowledge.sqlite")) as copied,
             ):
                 original.backup(copied)
+                expected_visualizations = expected_visualization_files(original)
             directory = source / "documents"
             if directory.exists():
                 if directory.is_symlink() or any(p.is_symlink() for p in directory.rglob("*")):
@@ -125,6 +135,11 @@ def migrate_workspace(source: Path, target: Path):
                     if p.is_file()
                 }:
                     raise RuntimeError("Source mathematics changed during migration")
+            if expected_visualizations:
+                try:
+                    copy_visualization_files(source, stage, expected_visualizations)
+                except ValueError as exc:
+                    raise RuntimeError(str(exc)) from exc
         else:
             if source.exists() and any(p.name != ".server.lock" for p in source.iterdir()):
                 raise RuntimeError(

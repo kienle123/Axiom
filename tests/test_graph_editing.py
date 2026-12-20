@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.core.models import Knowledge
-from backend.core.store import ALL_TABLES, GRAPH_TABLES
+from backend.core.store import ALL_TABLES, DATABASE_VERSION, GRAPH_TABLES
 from backend.main import create_app
 from backend.workspace.backups import build_archive
 
@@ -355,16 +355,16 @@ def test_schema_two_upgrade_preserves_every_old_row_and_creates_one_backup(works
         db.execute("DROP TABLE graph_customizations")
         db.execute("PRAGMA user_version=2")
     reopened = TestClient(create_app(root))
-    assert reopened.get("/api/health").json()["database_schema_version"] == 3
+    assert reopened.get("/api/health").json()["database_schema_version"] == DATABASE_VERSION
     with sqlite3.connect(root / "knowledge.sqlite") as db:
         assert {
             t: db.execute(f'SELECT * FROM "{t}" ORDER BY rowid').fetchall()  # noqa: S608
             for t in old
         } == old
         assert db.execute("SELECT count(*) FROM graph_customizations").fetchone()[0] == 0
-    assert len(list((root / "backups").glob("before-schema-3-*.sqlite"))) == 1
+    assert len(list((root / "backups").glob(f"before-schema-{DATABASE_VERSION}-*.sqlite"))) == 1
     TestClient(create_app(root))
-    assert len(list((root / "backups").glob("before-schema-3-*.sqlite"))) == 1
+    assert len(list((root / "backups").glob(f"before-schema-{DATABASE_VERSION}-*.sqlite"))) == 1
 
 
 def test_backup_restore_retains_names_collapse_and_deleted_items(workspace, tmp_path):
@@ -376,7 +376,7 @@ def test_backup_restore_retains_names_collapse_and_deleted_items(workspace, tmp_
     mutation(client, "node", b)
     archive = tmp_path / "backup.zip"
     manifest = build_archive(app.state.store.root, archive)
-    assert manifest["database_schema"] == 3 and manifest["counts"]["graph_customizations"] == 2
+    assert manifest["database_schema"] == DATABASE_VERSION and manifest["counts"]["graph_customizations"] == 2
     script = Path(__file__).resolve().parents[1] / "scripts/ops/backup_workspace.py"
     spec = importlib.util.spec_from_file_location("restore_graph_fixture", script)
     module = importlib.util.module_from_spec(spec)

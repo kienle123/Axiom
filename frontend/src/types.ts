@@ -12,6 +12,46 @@ export type ApiReview = components['schemas']['Review'];
 export type ApiEdit = components['schemas']['Edit'];
 export type ApiNodePresentation = components['schemas']['NodePresentation'];
 
+export type ExtractionAccuracy = 'proposed' | 'confirmed' | 'corrected' | 'rejected';
+export type ScientificAssessment = 'unassessed' | 'supported' | 'questionable' | 'disputed';
+export type PersonalUnderstanding = 'unfamiliar' | 'understood' | 'revisit';
+
+export interface ReadingReviewAxes {
+  extraction_accuracy: ExtractionAccuracy;
+  scientific_assessment: ScientificAssessment;
+  personal_understanding: PersonalUnderstanding;
+}
+
+export type PaperReadingState = components['schemas']['PaperReadingStatePayload'];
+
+export interface PaperReadingStateResponse {
+  document_id: string;
+  state: PaperReadingState;
+  version: number;
+  updated_at: string | null;
+  has_saved_state: boolean;
+}
+
+export type PaperNotePayload = components['schemas']['PaperNotePayload'];
+
+export interface PaperNoteRecord {
+  id: string;
+  document_id: string;
+  entity_id: string | null;
+  kind: 'paper_card' | 'node_takeaway' | 'selection_note';
+  payload: PaperNotePayload;
+  version: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PaperNotesResponse {
+  document_id: string;
+  paper_card: PaperNoteRecord | null;
+  node_takeaways: Record<string, PaperNoteRecord>;
+  selection_notes: PaperNoteRecord[];
+}
+
 export interface GraphNode extends Knowledge {
   id: string;
   document_id: string | null;
@@ -25,6 +65,7 @@ export interface GraphNode extends Knowledge {
   summary?: string;
   collapsed?: boolean;
   graph_version?: number;
+  reading_review?: ReadingReviewAxes;
 }
 
 export type EdgeOrigin = 'extraction' | 'extraction_inferred' | 'scattered_support' | 'cross_paper' | 'user';
@@ -46,6 +87,7 @@ export interface GraphEdge {
   retained?: boolean;
   human_authored?: boolean;
   anchors?: Anchor[];
+  premise_group?: components['schemas']['PremiseGroup'] | null;
 }
 
 export function edgeOrigin(edge: Pick<GraphEdge, 'origin' | 'human_authored' | 'rationale'>): EdgeOrigin {

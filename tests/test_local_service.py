@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.core import locations
-from backend.core.store import ALL_TABLES, Store, now, uid
+from backend.core.store import ALL_TABLES, DATABASE_VERSION, Store, now, uid
 from backend.main import create_app
 from backend.run import log_configuration, workspace_lock
 from backend.workspace.migration import file_hash, inspect_workspace, migrate_workspace
@@ -358,7 +358,7 @@ def test_failed_activation_restores_pre_upgrade_database_and_service(tmp_path, m
     def fail_after_upgrade(*args):
         Store(p.data)
         with sqlite3.connect(p.data / "knowledge.sqlite") as db:
-            assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+            assert db.execute("PRAGMA user_version").fetchone()[0] == DATABASE_VERSION
         raise RuntimeError("Simulated post-migration failure")
 
     monkeypatch.setattr(service, "prepare_release", lambda *a: None)
