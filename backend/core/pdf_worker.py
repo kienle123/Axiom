@@ -185,16 +185,24 @@ def _run_worker(
         if rss_exceeded.is_set():
             raise ValueError("PDF processing exceeded memory limit")
         err_text = stderr.decode("utf-8", errors="replace").strip()
-        if err_text.startswith("VALUE_ERROR:"):
-            raise ValueError(err_text.removeprefix("VALUE_ERROR:").strip())
+        for line in reversed(err_text.splitlines()):
+            if line.startswith("VALUE_ERROR:"):
+                raise ValueError(line.removeprefix("VALUE_ERROR:").strip())
         raise ValueError("PDF processing failed in isolated worker")
     return stdout
+
+
+def _decode_worker_json(output: bytes) -> dict:
+    try:
+        return json.loads(output.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("PDF worker returned unreadable output") from exc
 
 
 def run_parse_pdf(content: bytes, filename: str) -> dict:
     """Parse PDF bytes inside an isolated worker subprocess."""
     output = _run_worker(["parse", filename], stdin_bytes=content, read_paths=None)
-    return json.loads(output.decode("utf-8"))
+    return _decode_worker_json(output)
 
 
 def run_render_page(pdf_path: Path, page: int, *, scale: float = 1.5) -> bytes:
@@ -208,66 +216,85 @@ def run_render_page(pdf_path: Path, page: int, *, scale: float = 1.5) -> bytes:
 def run_detect_arxiv_id(pdf_path: Path) -> str | None:
     """Detect an arXiv identifier from the opening pages inside an isolated worker subprocess."""
     output = _run_worker(["detect-arxiv", str(pdf_path)], read_paths=[pdf_path])
-    payload = json.loads(output.decode("utf-8"))
+    payload = _decode_worker_json(output)
     return payload.get("arxiv_id")
 
 
+def _silence_mupdf() -> None:
+    import pymupdf
+
+    pymupdf.TOOLS.mupdf_display_errors(False)
+    pymupdf.TOOLS.mupdf_display_warnings(False)
+
+
 def _worker_main(argv: list[str]) -> int:
+    # Reserve fd 1 exclusively for protocol output so C-level MuPDF logs on stdout cannot corrupt JSON/PNG bytes.
+    protocol_fd = os.dup(1)
+    os.dup2(2, 1)
+    sys.stdout = sys.stderr
     _apply_resource_limits()
     if len(argv) < 2:
+        os.close(protocol_fd)
         sys.stderr.write("VALUE_ERROR:Invalid worker arguments\n")
         return 2
     mode = argv[1]
     try:
-        if mode == "parse":
-            if len(argv) != 3:
-                raise ValueError("Invalid parse arguments")
-            from .parsing import _parse_pdf_in_process
+        with os.fdopen(protocol_fd, "wb") as protocol_out:
+            if mode == "parse":
+                if len(argv) != 3:
+                    raise ValueError("Invalid parse arguments")
+                _silence_mupdf()
+                from .parsing import _parse_pdf_in_process
 
-            content = sys.stdin.buffer.read()
-            result = _parse_pdf_in_process(content, argv[2])
-            sys.stdout.buffer.write(json.dumps(result).encode("utf-8"))
-            return 0
+                content = sys.stdin.buffer.read()
+                result = _parse_pdf_in_process(content, argv[2])
+                protocol_out.write(json.dumps(result).encode("utf-8"))
+                protocol_out.flush()
+                return 0
 
-        if mode == "render":
-            if len(argv) != 5:
-                raise ValueError("Invalid render arguments")
-            import pymupdf
+            if mode == "render":
+                if len(argv) != 5:
+                    raise ValueError("Invalid render arguments")
+                _silence_mupdf()
+                import pymupdf
 
-            pdf_path = Path(argv[2])
-            page_num = int(argv[3])
-            requested_scale = float(argv[4])
-            with pymupdf.open(pdf_path) as document:
-                if page_num < 1 or page_num > len(document):
-                    raise ValueError("Page not found")
-                page = document[page_num - 1]
-                clamped_scale = compute_clamped_scale(
-                    page.rect.width,
-                    page.rect.height,
-                    requested_scale,
-                    MAX_RENDER_PIXELS,
-                )
-                pix = page.get_pixmap(matrix=pymupdf.Matrix(clamped_scale, clamped_scale), alpha=False)
-                if pix.width * pix.height > MAX_RENDER_PIXELS:
-                    raise ValueError("Rendered page exceeds pixel ceiling")
-                sys.stdout.buffer.write(pix.tobytes("png"))
-            return 0
+                pdf_path = Path(argv[2])
+                page_num = int(argv[3])
+                requested_scale = float(argv[4])
+                with pymupdf.open(pdf_path) as document:
+                    if page_num < 1 or page_num > len(document):
+                        raise ValueError("Page not found")
+                    page = document[page_num - 1]
+                    clamped_scale = compute_clamped_scale(
+                        page.rect.width,
+                        page.rect.height,
+                        requested_scale,
+                        MAX_RENDER_PIXELS,
+                    )
+                    pix = page.get_pixmap(matrix=pymupdf.Matrix(clamped_scale, clamped_scale), alpha=False)
+                    if pix.width * pix.height > MAX_RENDER_PIXELS:
+                        raise ValueError("Rendered page exceeds pixel ceiling")
+                    protocol_out.write(pix.tobytes("png"))
+                    protocol_out.flush()
+                return 0
 
-        if mode == "detect-arxiv":
-            if len(argv) != 3:
-                raise ValueError("Invalid detect-arxiv arguments")
-            import pymupdf
+            if mode == "detect-arxiv":
+                if len(argv) != 3:
+                    raise ValueError("Invalid detect-arxiv arguments")
+                _silence_mupdf()
+                import pymupdf
 
-            from ..sources.math_html import ARXIV
+                from ..sources.math_html import ARXIV
 
-            with pymupdf.open(Path(argv[2])) as pdf:
-                text = " ".join(pdf[i].get_text() for i in range(min(2, len(pdf))))
-            ids = set(ARXIV.findall(text))
-            arxiv_id = next(iter(ids)) if len(ids) == 1 else None
-            sys.stdout.buffer.write(json.dumps({"arxiv_id": arxiv_id}).encode("utf-8"))
-            return 0
+                with pymupdf.open(Path(argv[2])) as pdf:
+                    text = " ".join(pdf[i].get_text() for i in range(min(2, len(pdf))))
+                ids = set(ARXIV.findall(text))
+                arxiv_id = next(iter(ids)) if len(ids) == 1 else None
+                protocol_out.write(json.dumps({"arxiv_id": arxiv_id}).encode("utf-8"))
+                protocol_out.flush()
+                return 0
 
-        raise ValueError(f"Unknown PDF worker mode: {mode}")
+            raise ValueError(f"Unknown PDF worker mode: {mode}")
     except ValueError as exc:
         sys.stderr.write(f"VALUE_ERROR:{exc}\n")
         return 2

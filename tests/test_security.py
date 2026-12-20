@@ -769,6 +769,26 @@ def test_m2_phase3_pdf_worker_isolation_env_scrubbing_and_pixel_cap(tmp_path, mo
         assert int(rect.width) * int(rect.height) <= MAX_RENDER_PIXELS
 
 
+def test_m2_pdf_worker_isolates_mupdf_stdout_noise(tmp_path):
+    from backend.core.pdf_worker import run_detect_arxiv_id, run_parse_pdf, run_render_page
+
+    with pymupdf.open() as pdf:
+        page = pdf.new_page()
+        page.insert_text((72, 72), "Theorem 1. P versus NP benchmark statement.")
+        raw = pdf.tobytes()
+
+    broken_bytes = raw.replace(b"endstream", b"XXXXendstream", 1)
+    parsed = run_parse_pdf(broken_bytes, "broken.pdf")
+    assert parsed["pages"] == 1
+    assert parsed["passages"]
+
+    broken_path = tmp_path / "broken.pdf"
+    broken_path.write_bytes(broken_bytes)
+    rendered = run_render_page(broken_path, 1, scale=1.5)
+    assert rendered.startswith(b"\x89PNG\r\n\x1a\n")
+    assert run_detect_arxiv_id(broken_path) is None
+
+
 def test_h3_phase3_encrypted_drive_backups_tamper_and_wrong_key(tmp_path):
     from backend.workspace.backup_crypto import ENCRYPTION_MAGIC, decrypt_file, encrypt_file
     from backend.workspace.backups import BackupManager, verify_archive
