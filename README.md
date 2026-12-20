@@ -44,6 +44,7 @@ Axiom is an early research tool. Extraction proposes structure and dependencies;
 - [MCP server guide](docs/MCP.md) — link Axiom to Antigravity, Gemini CLI, Claude, Claude Code, or Codex.
 - [Google Drive backups](docs/BACKUPS.md) — save and restore your papers and graphs.
 - [LLM setup and RAG roadmap](docs/LLM_RAG.md).
+- [Scientific reading and recall UX specification](docs/SCIENTIFIC_READING_UX_SPEC.md) — proposed workflows and acceptance criteria.
 - [Architecture](docs/ARCHITECTURE.md) and [evaluation](docs/EVALUATION.md).
 - [Security policy](SECURITY.md) and [MIT license](LICENSE).
 - [Development scripts](scripts/README.md) and [optional example paper](examples/README.md).

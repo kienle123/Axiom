@@ -14,3 +14,9 @@ output/
 examples/*.pdf
 *.bundle
 PROJECT/SECURITY.md
+.naga/state.db
+.naga/state.db-wal
+.naga/state.db-shm
+.naga/events.jsonl
+.naga/bridge.json
+.naga/bridge.json.tmp

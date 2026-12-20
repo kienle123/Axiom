@@ -1,0 +1,77 @@
+extraction:
+  scan_markdown_tables: false
+  module_path_depth: 2
+  propose_precedents: true
+  max_archived_tasks: 30
+  max_evidence_rows: 50
+
+communities:
+  Core Platform:
+    - M0
+    - M1
+    - M4
+    - W-00
+    - W-02
+    - ADR-V4-SCHEMA
+    - backend/core
+    - backend/api
+    - backend/workspace
+    - frontend/src/hooks
+  Extraction:
+    - M2
+    - EXT-
+    - W-08
+    - W-09
+    - POL-PROVENANCE
+    - POL-NEG-CONTROLS
+    - EVD-EXTRACTION
+    - backend/extraction
+    - backend/retrieval
+    - backend/sources
+  Reading UX:
+    - M3
+    - M8
+    - W-01
+    - W-03
+    - W-04
+    - W-10
+    - DEC-001
+    - DEC-002
+    - EVD-W01-UX
+    - PaperBrief
+    - argumentProjection
+    - GraphToolbar
+    - frontend/src/components
+    - ClusterCanvas
+    - SCIENTIFIC_READING
+  Visualization:
+    - W-05
+    - W-06
+    - W-07
+    - W-11
+    - ADR-VIZ-TIERS
+    - VISUALIZATION_SPEC
+    - plotExpression
+  Security:
+    - M5
+    - M6
+    - ADR-SECURITY
+    - POL-LOOPBACK-SEC
+    - POL-PRIVACY
+    - EVD-SECURITY
+    - security.py
+    - auth.py
+    - pdf_worker
+    - backup_crypto
+    - scripts/macos
+  Desktop, MCP & Ops:
+    - M7
+    - W-Desktop
+    - DEC-003
+    - OPS-
+    - EVD-MCP
+    - EVD-DESKTOP-OPS
+    - electron
+    - backend/mcp
+    - docs/MCP.md
+    - tests/electron-security

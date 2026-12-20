@@ -1,0 +1,61 @@
+id: verify-axiom
+name: Verify Axiom Pre-Merge Gate
+version: 1.0.0
+status: active
+description: Standard pre-merge lint, build, test, security, and extraction benchmark workflow for Axiom.
+inputs:
+  - workspace
+steps:
+  - id: lint
+    kind: execute
+    label: Lint Python (Ruff + S) & Frontend (ESLint/Prettier)
+    script: npm run lint
+    policyIds:
+      - POL-LOOPBACK-SEC
+      - POL-PRIVACY
+  - id: build
+    kind: execute
+    label: Typecheck & Build Frontend Bundle
+    script: npm run build
+  - id: test-suites
+    kind: execute
+    label: Run Pytest, Node, and Vitest Suites
+    script: npm test
+    policyIds:
+      - POL-PROVENANCE
+      - POL-NEG-CONTROLS
+  - id: security-check
+    kind: execute
+    label: Run Hash-Pin, Ruff S & Security Regression Gate
+    script: npm run security:check
+    policyIds:
+      - POL-LOOPBACK-SEC
+      - POL-PRIVACY
+  - id: extraction-benchmark
+    kind: execute
+    label: Run Offline Extraction Benchmark
+    script: .venv/bin/python scripts/qa/verify.py benchmark-offline
+    policyIds:
+      - POL-PROVENANCE
+      - POL-NEG-CONTROLS
+routes:
+  - source: lint
+    target: build
+    isDefault: true
+    label: pass
+  - source: build
+    target: test-suites
+    isDefault: true
+    label: pass
+  - source: test-suites
+    target: security-check
+    isDefault: true
+    label: pass
+  - source: security-check
+    target: extraction-benchmark
+    isDefault: true
+    label: pass
+  - source: extraction-benchmark
+    target: END
+    isDefault: true
+    label: verified
