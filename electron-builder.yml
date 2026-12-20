@@ -1,0 +1,14 @@
+appId: local.axiom.desktop
+productName: Axiom
+directories:
+  output: output/desktop
+files:
+  - electron/**/*
+  - package.json
+  - "!node_modules/**/*"
+mac:
+  category: public.app-category.education
+  icon: output/desktop-assets/Axiom.icns
+  identity: null
+  target:
+    - dir
